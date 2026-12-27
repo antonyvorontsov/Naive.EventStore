@@ -23,7 +23,7 @@ internal sealed class PostgresSnapshotStore(IEventStoreConnectionFactory factory
             cancellationToken: cancellationToken);
         await using var connection = await factory.OpenConnectionAsync(streamId, cancellationToken);
         var row = await connection.QuerySingleOrDefaultAsync<SnapshotRow>(command);
-        return row == null ? null : new Snapshot(streamId, new StreamVersion(row.Version), row.Data);
+        return row is null ? null : new Snapshot(streamId, new StreamVersion(row.Version), row.Data);
     }
 
     public async Task StoreAsync(Snapshot snapshot, CancellationToken cancellationToken)

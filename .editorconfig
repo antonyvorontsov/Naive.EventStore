@@ -10,6 +10,23 @@ indent_size = 4
 
 [*.cs]
 max_line_length = 120
+dotnet_style_prefer_is_null_check_over_reference_equality_method = true:warning
+dotnet_diagnostic.IDE0041.severity = warning
+dotnet_style_namespace_match_folder = true:warning
+dotnet_diagnostic.IDE0130.severity = warning
+
+# Keep cancellation explicit and propagate it to supported calls.
+dotnet_diagnostic.CA1068.severity = warning
+dotnet_diagnostic.CA2016.severity = warning
+
+dotnet_naming_rule.interface_names.symbols = interfaces
+dotnet_naming_rule.interface_names.style = interface_style
+dotnet_naming_rule.interface_names.severity = warning
+dotnet_naming_symbols.interfaces.applicable_kinds = interface
+dotnet_naming_style.interface_style.required_prefix = I
+dotnet_naming_style.interface_style.capitalization = pascal_case
+dotnet_diagnostic.IDE1006.severity = warning
+
 csharp_prefer_braces = true:warning
 dotnet_diagnostic.IDE0011.severity = warning
 csharp_new_line_before_open_brace = all
@@ -32,7 +49,3 @@ indent_size = 2
 
 [Makefile]
 indent_style = tab
-
-[examples/Cinema/**/*.cs]
-dotnet_style_prefer_is_null_check_over_reference_equality_method = true:warning
-dotnet_diagnostic.IDE0041.severity = warning

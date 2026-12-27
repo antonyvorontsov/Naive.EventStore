@@ -24,7 +24,7 @@ internal sealed class SnapshotManager<TAggregate, TId>(
             }
 
             var aggregate = converter.Deserialize(snapshot.Data);
-            if (aggregate == null)
+            if (aggregate is null)
             {
                 return null;
             }

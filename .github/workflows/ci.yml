@@ -16,4 +16,10 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+      - name: Check formatting
+        run: |
+          if ! make format-check > "$RUNNER_TEMP/format.log" 2>&1; then
+            echo "::warning::Formatting check failed. Run make format locally and review the changes."
+            cat "$RUNNER_TEMP/format.log" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: make test

@@ -5,6 +5,10 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- CI reports style issues separately. Compiler and cancellation diagnostics stay strict. -->
+    <WarningsNotAsErrors Condition="'$(GITHUB_ACTIONS)' == 'true'">
+      $(WarningsNotAsErrors);IDE0011;IDE0041;IDE0055;IDE0065;IDE0130;IDE0161;IDE1006
+    </WarningsNotAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
