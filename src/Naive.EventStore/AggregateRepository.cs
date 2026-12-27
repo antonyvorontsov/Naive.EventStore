@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Naive.EventStore.Configuration;
 
 namespace Naive.EventStore;
 
@@ -19,44 +20,20 @@ internal sealed class AggregateRepository<TAggregate, TId>(
         => store.ExistsAsync(mapping.Map(id), cancellationToken);
 
     public Task<TAggregate?> FindAsync(TId id, CancellationToken cancellationToken)
-        => LoadAsync(mapping.Map(id), null, cancellationToken);
+        => LoadAsync(mapping.Map(id), cancellationToken);
 
     public async Task<TAggregate> GetAsync(TId id, CancellationToken cancellationToken)
     {
         var streamId = mapping.Map(id);
-        return await LoadAsync(streamId, null, cancellationToken)
+        return await LoadAsync(streamId, cancellationToken)
             ?? throw new AggregateNotFoundException(streamId);
     }
 
-    public async Task<TAggregate> GetAsync(TId id, StreamVersion version, CancellationToken cancellationToken)
+    private async Task<TAggregate?> LoadAsync(StreamId streamId, CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(version.Value, nameof(version));
-        var streamId = mapping.Map(id);
-        var aggregate = await LoadAsync(streamId, version, cancellationToken)
-            ?? throw new AggregateNotFoundException(streamId);
-        if (aggregate.Version != version)
-        {
-            throw new ArgumentOutOfRangeException(nameof(version), $"Stream '{streamId}' ends at {aggregate.Version}.");
-        }
-
-        return aggregate;
-    }
-
-    private async Task<TAggregate?> LoadAsync(
-        StreamId streamId,
-        StreamVersion? target,
-        CancellationToken cancellationToken)
-    {
-        var aggregate = snapshots == null ? null : await snapshots.LoadAsync(streamId, target, cancellationToken);
-        if (aggregate != null && target == aggregate.Version)
-        {
-            return aggregate;
-        }
-
+        var aggregate = snapshots is null ? null : await snapshots.LoadAsync(streamId, cancellationToken);
         var from = new StreamVersion(checked((aggregate?.Version.Value ?? 0) + 1));
-        var events = target.HasValue
-            ? await store.ReadAsync(streamId, from, target.Value, cancellationToken)
-            : await store.ReadAsync(streamId, from, cancellationToken);
+        var events = await store.ReadAsync(streamId, from, cancellationToken);
 
         if (events.Count == 0)
         {
@@ -86,25 +63,46 @@ internal sealed class AggregateRepository<TAggregate, TId>(
             return;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
         var streamId = mapping.Map(aggregate.Id);
+        var metadata = CollectMetadata();
+        var events = ConvertEvents(aggregate.Pending, metadata);
+        var version = await store.AppendAsync(streamId, aggregate.Version, events, cancellationToken);
+        aggregate.AcceptChanges(version);
+        await SaveSnapshotIfNeededAsync(streamId, aggregate, cancellationToken);
+    }
+
+    private IReadOnlyDictionary<string, string> CollectMetadata()
+    {
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var enricher in enrichers)
         {
             enricher.Enrich(metadata);
         }
 
-        var events = new EventData[aggregate.Pending.Count];
+        return metadata;
+    }
+
+    private EventData[] ConvertEvents(
+        IReadOnlyList<DomainEvent> pendingEvents,
+        IReadOnlyDictionary<string, string> metadata)
+    {
+        var events = new EventData[pendingEvents.Count];
         for (var i = 0; i < events.Length; i++)
         {
-            var pending = aggregate.Pending[i];
+            var pending = pendingEvents[i];
             var (name, data) = converter.Serialize(pending);
             events[i] = new EventData(name, data, metadata, pending.OccurredAt);
         }
 
-        var version = await store.AppendAsync(streamId, aggregate.Version, events, cancellationToken);
-        aggregate.AcceptChanges(version);
-        if (snapshots != null)
+        return events;
+    }
+
+    private async Task SaveSnapshotIfNeededAsync(
+        StreamId streamId,
+        TAggregate aggregate,
+        CancellationToken cancellationToken)
+    {
+        if (snapshots is not null)
         {
             await snapshots.SaveIfDueAsync(streamId, aggregate, cancellationToken);
         }

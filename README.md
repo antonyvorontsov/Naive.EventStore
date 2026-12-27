@@ -10,6 +10,7 @@ Given an `Order : Aggregate<Guid>` and an `OrderCreated : DomainEvent`, register
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 using Naive.EventStore;
+using Naive.EventStore.Configuration;
 using Naive.EventStore.PostgreSQL;
 
 services.AddEventStore(store => store

@@ -13,7 +13,11 @@ public sealed class RequestMetadataEnricher(IHttpContextAccessor accessor) : IMe
     public void Enrich(IDictionary<string, string> metadata)
     {
         var context = accessor.HttpContext ?? throw new InvalidOperationException("Expected an HTTP request.");
-        metadata["country"] = context.Request.Headers[CountryHeader].ToString().ToUpperInvariant();
+        if (context.Request.Headers.TryGetValue(CountryHeader, out var country))
+        {
+            metadata["country"] = country.ToString();
+        }
+
         metadata["correlation_id"] = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
     }
 }

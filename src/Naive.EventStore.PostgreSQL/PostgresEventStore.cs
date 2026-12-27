@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
+using Naive.EventStore.PostgreSQL.Parameters;
 using Npgsql;
 
 namespace Naive.EventStore.PostgreSQL;
@@ -34,19 +35,48 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
 
         await using var connection = await factory.OpenConnectionAsync(streamId, cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var stream = await CreateOrUpdateStreamAsync(
-            connection,
-            transaction,
-            streamId,
-            expectedVersion,
-            events.Count,
-            cancellationToken);
+        var stream = expectedVersion.IsNew
+            ? await CreateStreamAsync(connection, transaction, streamId, events.Count, cancellationToken)
+            : await UpdateStreamAsync(
+                connection,
+                transaction,
+                streamId,
+                expectedVersion,
+                events.Count,
+                cancellationToken);
+        if (stream is null)
+        {
+            throw new OptimisticConcurrencyException(streamId, expectedVersion);
+        }
+
         await InsertEventsAsync(connection, transaction, streamId, stream, events, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new StreamVersion(stream.Version);
     }
 
-    private static async Task<StreamRow> CreateOrUpdateStreamAsync(
+    private static Task<StreamRow?> CreateStreamAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        StreamId streamId,
+        int count,
+        CancellationToken cancellationToken)
+    {
+        const string sql = $"""
+            INSERT INTO streams (stream_id, version, created_at, updated_at)
+            VALUES (@{nameof(CreateStreamParameters.StreamId)}, @{nameof(CreateStreamParameters.Version)}, now(), now())
+            ON CONFLICT (stream_id) DO NOTHING
+            RETURNING version AS {nameof(StreamRow.Version)}, created_at AS {nameof(StreamRow.CreatedAt)}
+            """;
+
+        var command = new CommandDefinition(
+            sql,
+            new CreateStreamParameters(streamId, count),
+            transaction,
+            cancellationToken: cancellationToken);
+        return connection.QuerySingleOrDefaultAsync<StreamRow>(command);
+    }
+
+    private static Task<StreamRow?> UpdateStreamAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         StreamId streamId,
@@ -54,29 +84,19 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
         int count,
         CancellationToken cancellationToken)
     {
-        const string create = $"""
-            INSERT INTO streams (stream_id, version, created_at, updated_at)
-            VALUES (@{nameof(CreateStreamParameters.StreamId)}, @{nameof(CreateStreamParameters.Version)}, now(), now())
-            ON CONFLICT (stream_id) DO NOTHING
-            RETURNING version AS {nameof(StreamRow.Version)}, created_at AS {nameof(StreamRow.CreatedAt)}
-            """;
-        const string update = $"""
+        const string sql = $"""
             UPDATE streams SET version = @{nameof(UpdateStreamParameters.Version)}, updated_at = now()
             WHERE stream_id = @{nameof(UpdateStreamParameters.StreamId)}
               AND version = @{nameof(UpdateStreamParameters.ExpectedVersion)}
             RETURNING version AS {nameof(StreamRow.Version)}, created_at AS {nameof(StreamRow.CreatedAt)}
             """;
 
-        var isNew = expectedVersion == StreamVersion.Zero;
         var command = new CommandDefinition(
-            isNew ? create : update,
-            isNew
-                ? new CreateStreamParameters(streamId, count)
-                : new UpdateStreamParameters(streamId, expectedVersion, count),
+            sql,
+            new UpdateStreamParameters(streamId, expectedVersion, count),
             transaction,
             cancellationToken: cancellationToken);
-        return await connection.QuerySingleOrDefaultAsync<StreamRow>(command)
-            ?? throw new OptimisticConcurrencyException(streamId, expectedVersion);
+        return connection.QuerySingleOrDefaultAsync<StreamRow>(command);
     }
 
     private static async Task InsertEventsAsync(
@@ -88,10 +108,21 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
         CancellationToken cancellationToken)
     {
         const string sql = $"""
-            INSERT INTO events (stream_id, number, event_type, event_data, metadata, occurred_at, stream_created_at)
+            INSERT INTO events (
+                stream_id,
+                number,
+                event_type,
+                event_data,
+                metadata,
+                occurred_at,
+                stream_created_at)
             SELECT @{nameof(InsertEventsParameters.StreamId)},
                    @{nameof(InsertEventsParameters.PreviousVersion)} + e.position,
-                   e.name, e.data, e.metadata, e.occurred_at, @{nameof(InsertEventsParameters.CreatedAt)}
+                   e.name,
+                   e.data,
+                   e.metadata,
+                   e.occurred_at,
+                   @{nameof(InsertEventsParameters.CreatedAt)}
             FROM unnest(
                 @{nameof(InsertEventsParameters.Names)}::text[],
                 @{nameof(InsertEventsParameters.Payloads)}::jsonb[],
@@ -102,20 +133,20 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
 
         var command = new CommandDefinition(
             sql,
-            new InsertEventsParameters(streamId, stream, events),
+            new InsertEventsParameters(streamId, stream.Version, stream.CreatedAt, events),
             transaction,
             cancellationToken: cancellationToken);
         await connection.ExecuteAsync(command);
     }
 
     public Task<IReadOnlyList<StoredEvent>> ReadAsync(StreamId streamId, CancellationToken cancellationToken)
-        => ReadRangeAsync(streamId, StreamVersion.Zero, null, cancellationToken);
+        => ReadRangeAsync(streamId, StreamVersion.Zero, to: null, cancellationToken);
 
     public Task<IReadOnlyList<StoredEvent>> ReadAsync(
         StreamId streamId,
         StreamVersion from,
         CancellationToken cancellationToken)
-        => ReadRangeAsync(streamId, from, null, cancellationToken);
+        => ReadRangeAsync(streamId, from, to: null, cancellationToken);
 
     public Task<IReadOnlyList<StoredEvent>> ReadAsync(
         StreamId streamId,
@@ -159,42 +190,6 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
         }
 
         return rows.Select(row => row.ToStoredEvent(streamId)).ToArray();
-    }
-
-    private sealed class ExistsParameters(StreamId streamId)
-    {
-        public string StreamId { get; } = streamId.Value;
-    }
-
-    private sealed class CreateStreamParameters(StreamId streamId, int count)
-    {
-        public string StreamId { get; } = streamId.Value;
-        public long Version { get; } = count;
-    }
-
-    private sealed class UpdateStreamParameters(StreamId streamId, StreamVersion expectedVersion, int count)
-    {
-        public string StreamId { get; } = streamId.Value;
-        public long ExpectedVersion { get; } = expectedVersion.Value;
-        public long Version { get; } = checked(expectedVersion.Value + count);
-    }
-
-    private sealed class InsertEventsParameters(StreamId streamId, StreamRow stream, IReadOnlyList<EventData> events)
-    {
-        public string StreamId { get; } = streamId.Value;
-        public long PreviousVersion { get; } = stream.Version - events.Count;
-        public DateTime CreatedAt { get; } = stream.CreatedAt;
-        public string[] Names { get; } = events.Select(e => e.EventType).ToArray();
-        public string[] Payloads { get; } = events.Select(e => e.Data).ToArray();
-        public string[] Metadata { get; } = events.Select(e => JsonSerializer.Serialize(e.Metadata)).ToArray();
-        public DateTime[] Times { get; } = events.Select(e => e.OccurredAt.UtcDateTime).ToArray();
-    }
-
-    private sealed class ReadRangeParameters(StreamId streamId, StreamVersion from, StreamVersion? to)
-    {
-        public string StreamId { get; } = streamId.Value;
-        public long First { get; } = from.Value;
-        public long Last { get; } = to?.Value ?? long.MaxValue;
     }
 
     private sealed record StreamRow(long Version, DateTime CreatedAt);

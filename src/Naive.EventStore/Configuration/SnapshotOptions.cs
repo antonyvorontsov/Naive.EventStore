@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 
-namespace Naive.EventStore;
+namespace Naive.EventStore.Configuration;
 
 public sealed class SnapshotOptions
 {

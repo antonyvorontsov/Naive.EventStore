@@ -6,6 +6,7 @@ namespace Naive.EventStore;
 public readonly record struct StreamVersion : IComparable<StreamVersion>
 {
     public static StreamVersion Zero => new(0);
+    public bool IsNew => Value == 0;
     public long Value { get; }
 
     public StreamVersion(long value)

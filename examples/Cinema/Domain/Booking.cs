@@ -1,12 +1,8 @@
-using Cinema.Common;
+using Cinema.Domain.Common;
 using Naive.EventStore;
+using static Cinema.Domain.Events.BookingEvents;
 
 namespace Cinema.Domain;
-
-public sealed record SeatBooked(string RequestId, string Movie, string Seat) : DomainEvent;
-public sealed record BookingCancelled : DomainEvent;
-
-public enum BookingStatus { Empty, Booked, Cancelled }
 
 public sealed class Booking : Aggregate<string>
 {
@@ -38,17 +34,27 @@ public sealed class Booking : Aggregate<string>
 
     protected override void When(DomainEvent @event)
     {
-        switch (@event)
-        {
-            case SeatBooked booked:
-                Id = booked.RequestId;
-                Movie = booked.Movie;
-                Seat = booked.Seat;
-                Status = BookingStatus.Booked;
-                break;
-            case BookingCancelled:
-                Status = BookingStatus.Cancelled;
-                break;
-        }
+        On((dynamic)@event);
+
+        // Alternatively, replace the dynamic call with this switch:
+        // switch (@event)
+        // {
+        //     case SeatBooked booked:
+        //         On(booked);
+        //         break;
+        //     case BookingCancelled cancelled:
+        //         On(cancelled);
+        //         break;
+        // }
     }
+
+    private void On(SeatBooked booked)
+    {
+        Id = booked.RequestId;
+        Movie = booked.Movie;
+        Seat = booked.Seat;
+        Status = BookingStatus.Booked;
+    }
+
+    private void On(BookingCancelled _) => Status = BookingStatus.Cancelled;
 }

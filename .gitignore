@@ -5,6 +5,7 @@ TestResults/
 *.suo
 .idea/
 .vs/
+/.vscode/settings.json
 .DS_Store
 *.nupkg
 /.codegraph/

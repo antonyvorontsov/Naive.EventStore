@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Naive.EventStore.Configuration;
+using Naive.EventStore.UnitTests.Domains.Carts.Aggregates;
+using Naive.EventStore.UnitTests.Domains.Carts.Converters;
+using Naive.EventStore.UnitTests.Domains.Carts.Events;
+using Naive.EventStore.UnitTests.Infrastructure.Enrichers;
 using Shouldly;
 using Xunit;
 
@@ -10,22 +16,213 @@ namespace Naive.EventStore.UnitTests;
 
 public sealed class ConfigurationTests
 {
-    private sealed class Cart : Aggregate<int>
+    [Fact]
+    public void Serialize_EventReadFromAlias_WritesCurrentNameAndPreservesPayload()
     {
-        protected override void When(DomainEvent @event) => Id = ((Created)@event).CartId;
+        // Arrange
+        var converter = new CartConverter();
+        var stored = Stored("cart-created-v1", """{"CartId":1}""");
+
+        // Act
+        var @event = converter.Deserialize(stored);
+        var (name, data) = converter.Serialize(@event);
+
+        // Assert
+        @event.OccurredAt.ShouldBe(DateTimeOffset.UnixEpoch);
+        name.ShouldBe("created");
+        data.ShouldBe(stored.Data);
     }
 
-    private sealed record Created(int CartId) : DomainEvent;
-    private sealed record Deleted : DomainEvent;
-
-    private sealed class CartConverter : JsonEventConverter<Cart>
+    [Fact]
+    public void Deserialize_UnknownEventName_ThrowsInvalidOperationException()
     {
-        public CartConverter() => Register<Created>("created", "cart-created-v1");
+        // Arrange
+        var converter = new CartConverter();
+
+        // Act
+        var error = Record.Exception(() => converter.Deserialize(Stored("unknown", "{}")));
+
+        // Assert
+        error.ShouldBeOfType<InvalidOperationException>();
     }
 
-    private sealed class Enricher : IMetadataEnricher
+    [Fact]
+    public void Serialize_UnregisteredEvent_ThrowsInvalidOperationException()
     {
-        public void Enrich(IDictionary<string, string> metadata) => metadata["key"] = "value";
+        // Arrange
+        var converter = new CartConverter();
+
+        // Act
+        var error = Record.Exception(() => converter.Serialize(new Deleted()));
+
+        // Assert
+        error.ShouldBeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void ConfigureJson_CustomNaming_OnlyAffectsConfiguredConverter()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddSingleton<IEventStore>(_ => throw new InvalidOperationException());
+        services.AddEventStore(b => b.AddAggregate<Cart, int>(a => a
+            .UseStreamId(id => $"cart-{id}")
+            .ConfigureJson(o => o.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower)
+            .AddEvent<Created>("created")));
+        using var provider = services.BuildServiceProvider();
+        var converter = provider.GetRequiredService<IEventConverter<Cart>>();
+
+        // Act
+        var (_, data) = converter.Serialize(new Created(1));
+
+        // Assert
+        data.ShouldBe("""{"cart_id":1}""");
+        converter.Deserialize(Stored("created", data)).ShouldBeOfType<Created>().CartId.ShouldBe(1);
+        new CartConverter().Serialize(new Created(1)).Data.ShouldBe("""{"CartId":1}""");
+    }
+
+    [Fact]
+    public void AddAggregate_InvalidConfiguration_ReportsRegistrationError()
+    {
+        // Arrange
+        (Action<AggregateConfigurationBuilder<Cart, int>> Configure, string Message)[] cases =
+        [
+            (a => a.AddEvent<Created>("created"), "stream ID"),
+            (a => a.UseStreamId(id => id.ToString()), "converter"),
+            (a => a.AddEvent<Created>("created").AddEvent<Deleted>("created"), "already registered"),
+            (a => a.AddEvent<Created>("created", "alias", "alias"), "already registered"),
+            (a => a.AddEvent<Created>("created").AddEvent<Created>("other"), "already registered"),
+            (a => a.UseEventConverter<CartConverter>().AddEvent<Created>("x"), "AddEvent"),
+            (a => a.AddEvent<Created>("x").UseEventConverter<CartConverter>(), "already configured"),
+        ];
+
+        foreach (var (configure, message) in cases)
+        {
+            var services = new ServiceCollection();
+
+            // Act
+            var error = Record.Exception(() => services.AddEventStore(b => b.AddAggregate<Cart, int>(configure)));
+
+            // Assert
+            error.ShouldBeOfType<InvalidOperationException>().Message.ShouldContain(message);
+        }
+    }
+
+    [Fact]
+    public void AddEventStore_SnapshottingWithoutSnapshotStore_RejectsRegistration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddSingleton<IEventStore>(_ => throw new InvalidOperationException());
+
+        // Act
+        var error = Record.Exception(() => services.AddEventStore(b => b.AddAggregate<Cart, int>(a => a
+            .UseStreamId(id => id.ToString())
+            .UseEventConverter<CartConverter>()
+            .UseSnapshotting<Snapshots>(1))));
+
+        // Assert
+        error.ShouldBeOfType<InvalidOperationException>().Message.ShouldContain(nameof(ISnapshotStore));
+    }
+
+    [Fact]
+    public void AddEventStore_MissingProvider_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        var error = Record.Exception(() => services.AddEventStore(_ => { }));
+
+        // Assert
+        error.ShouldBeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void AddMetadataEnricher_MultipleRegistrations_PreservesOrderAndLifetimes()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddSingleton<IEventStore>(_ => throw new InvalidOperationException());
+
+        // Act
+        services.AddEventStore(b => b.AddMetadataEnricher<Enricher>()
+            .AddMetadataEnricher<Enricher>(ServiceLifetime.Singleton)
+            .AddMetadataEnricher<Enricher>(ServiceLifetime.Transient));
+
+        // Assert
+        services.Where(d => d.ServiceType == typeof(IMetadataEnricher)).Select(d => d.Lifetime)
+            .ShouldBe(new[] { ServiceLifetime.Scoped, ServiceLifetime.Singleton, ServiceLifetime.Transient });
+    }
+
+    [Fact]
+    public void AddMetadataEnricher_UndefinedLifetime_RejectsRegistration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var lifetime = (ServiceLifetime)999;
+
+        // Act
+        var error = Record.Exception(() => services.AddEventStore(b => b.AddMetadataEnricher<Enricher>(lifetime)));
+
+        // Assert
+        error.ShouldBeOfType<ArgumentOutOfRangeException>().ParamName.ShouldBe("lifetime");
+    }
+
+    [Fact]
+    public void UseSnapshotting_UndefinedLogLevel_RejectsRegistration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        var error = Record.Exception(() => services.AddEventStore(b => b.AddAggregate<Cart, int>(a =>
+            a.UseSnapshotting<Snapshots>(1, options => options.LogLevel = (LogLevel)999))));
+
+        // Assert
+        error.ShouldBeOfType<ArgumentOutOfRangeException>().ParamName.ShouldBe("options");
+    }
+
+    [Fact]
+    public void StreamId_BlankValue_ThrowsArgumentException()
+    {
+        // Arrange
+        const string value = "  ";
+
+        // Act
+        var error = Record.Exception(() => new StreamId(value));
+
+        // Assert
+        error.ShouldBeOfType<ArgumentException>();
+    }
+
+    [Fact]
+    public void StreamVersion_NegativeValue_ThrowsArgumentOutOfRangeException()
+    {
+        // Arrange
+        const long value = -1;
+
+        // Act
+        var error = Record.Exception(() => new StreamVersion(value));
+
+        // Assert
+        error.ShouldBeOfType<ArgumentOutOfRangeException>();
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void IsNew_ExpectedVersion_ReturnsTrueOnlyForZero(long value, bool expected)
+    {
+        // Arrange
+        var version = new StreamVersion(value);
+
+        // Act
+        var isNew = version.IsNew;
+
+        // Assert
+        isNew.ShouldBe(expected);
+        (version == StreamVersion.Zero).ShouldBe(expected);
     }
 
     private static StoredEvent Stored(string name, string data) =>
@@ -36,81 +233,4 @@ public sealed class ConfigurationTests
             data,
             new Dictionary<string, string>(),
             DateTimeOffset.UnixEpoch);
-
-    [Fact]
-    public void ConverterReadsAliasesAndWritesOnlyTheCurrentName()
-    {
-        var converter = new CartConverter();
-        var @event = converter.Deserialize(Stored("cart-created-v1", """{"CartId":1}"""));
-        @event.OccurredAt.ShouldBe(DateTimeOffset.UnixEpoch);
-        var (name, data) = converter.Serialize(@event);
-        name.ShouldBe("created");
-        data.ShouldBe("""{"CartId":1}""");
-    }
-
-    [Fact]
-    public void UnknownEventsAreRejected()
-    {
-        var converter = new CartConverter();
-        Should.Throw<InvalidOperationException>(() => converter.Deserialize(Stored("unknown", "{}")));
-        Should.Throw<InvalidOperationException>(() => converter.Serialize(new Deleted()));
-    }
-
-    [Fact]
-    public void CustomNamingOnlyAffectsTheConfiguredConverter()
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton<IEventStore>(_ => throw new InvalidOperationException());
-        services.AddEventStore(b => b.AddAggregate<Cart, int>(a => a
-            .UseStreamId(id => $"cart-{id}")
-            .ConfigureJson(o => o.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower)
-            .AddEvent<Created>("created")));
-        using var provider = services.BuildServiceProvider();
-        var converter = provider.GetRequiredService<IEventConverter<Cart>>();
-        var (_, data) = converter.Serialize(new Created(1));
-        data.ShouldBe("""{"cart_id":1}""");
-        converter.Deserialize(Stored("created", data)).ShouldBeOfType<Created>().CartId.ShouldBe(1);
-        new CartConverter().Serialize(new Created(1)).Data.ShouldBe("""{"CartId":1}""");
-    }
-
-    [Fact]
-    public void InvalidConfigurationFailsBeforeResolvingAnyServices()
-    {
-        static void Invalid(Action<AggregateBuilder<Cart, int>> configure, string message)
-        {
-            var services = new ServiceCollection();
-            Should.Throw<InvalidOperationException>(() => services.AddEventStore(
-                b => b.AddAggregate<Cart, int>(configure))).Message.ShouldContain(message);
-        }
-
-        Invalid(a => a.AddEvent<Created>("created"), "stream ID");
-        Invalid(a => a.UseStreamId(id => id.ToString()), "converter");
-        Invalid(a => a.AddEvent<Created>("created").AddEvent<Deleted>("created"), "already registered");
-        Invalid(a => a.AddEvent<Created>("created", "alias", "alias"), "already registered");
-        Invalid(a => a.AddEvent<Created>("created").AddEvent<Created>("other"), "already registered");
-        Invalid(a => a.UseEventConverter<CartConverter>().AddEvent<Created>("x"), "AddEvent");
-        Invalid(a => a.AddEvent<Created>("x").UseEventConverter<CartConverter>(), "already configured");
-        Should.Throw<InvalidOperationException>(() => new ServiceCollection().AddEventStore(_ => { }));
-    }
-
-    [Fact]
-    public void EnricherLifetimesAreExplicitAndOrdered()
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton<IEventStore>(_ => throw new InvalidOperationException());
-        services.AddEventStore(b => b.AddMetadataEnricher<Enricher>()
-            .AddMetadataEnricher<Enricher>(ServiceLifetime.Singleton)
-            .AddMetadataEnricher<Enricher>(ServiceLifetime.Transient));
-
-        services.Where(d => d.ServiceType == typeof(IMetadataEnricher)).Select(d => d.Lifetime)
-            .ShouldBe(new[] { ServiceLifetime.Scoped, ServiceLifetime.Singleton, ServiceLifetime.Transient });
-    }
-
-    [Fact]
-    public void StreamIdentifiersAndVersionsRejectInvalidValues()
-    {
-        Should.Throw<ArgumentException>(() => new StreamId("  "));
-        Should.Throw<ArgumentOutOfRangeException>(() => new StreamVersion(-1));
-        new StreamVersion(0).ShouldBe(StreamVersion.Zero);
-    }
 }

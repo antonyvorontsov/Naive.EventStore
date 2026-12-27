@@ -8,7 +8,7 @@ This guide applies to the whole solution. Write code, comments, exceptions, test
 - Implement event and snapshot storage with Dapper and Npgsql in `src/Naive.EventStore.PostgreSQL`. Keep schema SQL in `src/Naive.EventStore.PostgreSQL.Migrations` so applications can schedule migrations independently.
 - Keep optional integrations outside the core. Expose them through explicit DI extension methods and decorators. Allow applications to replace the connection factory, event store and snapshot store independently.
 - Keep the root README concise and focused on library users. Explain what the library does, show a minimal usage example and link to longer examples. Keep contributor instructions for local builds, tests, formatting and packaging in AGENTS.md and the Makefile.
-- When registration or setup changes, keep the short [README](README.md) example and its [integration test](tests/Naive.EventStore.IntegrationTests/RepositoryTests.cs) in sync.
+- When registration or setup changes, keep the short [README](README.md) example and its [integration test](tests/Naive.EventStore.IntegrationTests/RepositoryTests.cs) and its [registration](tests/Naive.EventStore.IntegrationTests/Infrastructure/RepositoryScope.cs) in sync.
 
 ## Aggregate lifecycle and repository behavior
 
@@ -17,7 +17,7 @@ An **aggregate** enforces business rules as a unit. Its **stream** is the ordere
 - Let applications keep their domain identifier types. Require an explicit `UseStreamId` mapping per aggregate. Keep it stable across CLR renames and distinct across aggregates that share a local ID, such as `order-42` and `customer-42`.
 - For a new domain event, `Apply` calls `When` to update state and records the event as pending. Keep pending events until the append succeeds. The aggregate's `Version` reflects only committed events. Skip storage when saving an unchanged aggregate.
 - For full replay, create an empty aggregate through its public parameterless constructor. The first event establishes initial state. Call `When` directly in event number order so replay never creates pending events. Leave event dispatch inside `When` to the application.
-- For a missing aggregate, `FindAsync` returns null and `GetAsync` throws `AggregateNotFoundException`. Historical reads include the requested event number. Reject requests beyond the end of the stream.
+- For a missing aggregate, `FindAsync` returns null and `GetAsync` throws `AggregateNotFoundException`. Both methods load the current state.
 
 ## Event representation and metadata
 
@@ -46,7 +46,7 @@ The **stream version** is the last committed event number, or zero for an empty 
 A **snapshot** caches aggregate state at a committed stream version. Event history remains authoritative.
 
 - Enable snapshots per aggregate with a converter and a positive event interval. Take a snapshot when the number of events since the previous snapshot reaches or exceeds the interval. Prevent delayed writes from replacing newer snapshots.
-- Restore a snapshot only if its version is at or before the requested version, then replay subsequent events through the target. Fall back to full replay when no usable snapshot exists. A missing snapshot or a converter returning null needs no error log.
+- Restore a valid snapshot and replay subsequent events through the end of the stream. Fall back to full replay when no usable snapshot exists. A missing snapshot or a converter returning null needs no error log.
 - Once events commit, a snapshot failure must leave the save successful. Reporting failure could cause a caller to retry a committed change. Log snapshot errors at the aggregate's configured level (default `LogLevel.Warning`). Severity affects diagnostics only.
 
 ## Implementation conventions
@@ -57,6 +57,8 @@ A **snapshot** caches aggregate state at a committed stream version. Event histo
 - Give each Dapper query a dedicated parameter class that maps domain inputs to database values. Use `@{nameof(ExistsParameters.StreamId)}` for placeholders and `AS {nameof(EventRow.EventType)}` for result aliases in interpolated SQL. Pass values through Dapper parameters.
 - Require and propagate an explicit `CancellationToken` for async APIs.
 - Validate configuration during registration. Focus XML documentation on client-facing methods and extension points.
+- Place tests first in each test class, followed by helpers and lifecycle methods. Keep test domains and infrastructure in separate directories. Split scenarios that require conditional logic into separate tests or use data-driven expectations.
+- Name tests `{MethodName}_{Scenario}_{ExpectedResult}`. Separate multiple scenario conditions with underscores. For repository integration tests, include the domain first in the scenario, as in `{MethodName}_{DomainName}_{StateUnderTest}_{ExpectedResult}`. In every test, mark the three phases with separate `// Arrange`, `// Act` and `// Assert` comments.
 - Use xUnit v3 and Shouldly. Cover configuration and conversion in unit tests. Exercise SQL, transaction rollback, concurrent writers and partition routing against real PostgreSQL in integration tests.
 
 ## Formatting and verification

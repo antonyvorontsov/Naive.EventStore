@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Naive.EventStore;
+namespace Naive.EventStore.Configuration;
 
 public static class ServiceCollectionExtensions
 {
@@ -14,16 +14,28 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
         var builder = new EventStoreBuilder(services);
         configure(builder);
+        EnsureEventStoreIsRegistered(services);
+        if (builder.RequiresSnapshots)
+        {
+            EnsureSnapshotStoreIsRegistered(services);
+        }
+
+        return services;
+    }
+
+    private static void EnsureEventStoreIsRegistered(IServiceCollection services)
+    {
         if (!services.Any(s => s.ServiceType == typeof(IEventStore)))
         {
             throw new InvalidOperationException("Configure an event store provider.");
         }
+    }
 
-        if (builder.RequiresSnapshots && !services.Any(s => s.ServiceType == typeof(ISnapshotStore)))
+    private static void EnsureSnapshotStoreIsRegistered(IServiceCollection services)
+    {
+        if (!services.Any(s => s.ServiceType == typeof(ISnapshotStore)))
         {
             throw new InvalidOperationException("Snapshotting requires an ISnapshotStore.");
         }
-
-        return services;
     }
 }

@@ -1,234 +1,202 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Naive.EventStore.IntegrationTests.Domains.Carts.Aggregates;
+using Naive.EventStore.IntegrationTests.Domains.Orders.Aggregates;
+using Naive.EventStore.IntegrationTests.Infrastructure;
+using Naive.EventStore.IntegrationTests.Infrastructure.Enrichers;
 using Naive.EventStore.PostgreSQL;
-using Npgsql;
 using Shouldly;
 using Xunit;
 
 namespace Naive.EventStore.IntegrationTests;
 
-public sealed partial class StorageTests
+[Collection<DatabaseCollection>]
+public sealed class RepositoryTests(Database database)
 {
-    private sealed record OrderCreated(Guid Id) : DomainEvent;
-
-    private sealed class Order : Aggregate<Guid>
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task GetAsync_Order_MinimalRegistration_ReplaysWithoutPendingEvents()
     {
-        public void Create(Guid id) => Apply(new OrderCreated(id));
-
-        protected override void When(DomainEvent @event) => Handle((dynamic)@event);
-
-        private void Handle(OrderCreated created) => Id = created.Id;
-        private void Handle(DomainEvent unknown) => throw new InvalidOperationException(unknown.GetType().Name);
-    }
-
-    [Fact]
-    public async Task MinimalRegistrationReplaysWithoutSnapshotsOrEnrichers()
-    {
-        var services = new ServiceCollection();
-        services.AddEventStore(store => store
-            .UsePostgreSql(database.ConnectionString)
-            .AddAggregate<Order, Guid>(order => order
-                .UseStreamId(id => $"order-{id}")
-                .AddEvent<OrderCreated>("order-created")));
-        await using var provider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
-        await using var scope = provider.CreateAsyncScope();
-        var repository = scope.ServiceProvider.GetRequiredService<IAggregateRepository<Order, Guid>>();
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        await using var scope = RepositoryScope.ForOrders(database);
+        var repository = scope.GetRepository<Order>();
         var orderId = Guid.NewGuid();
         var order = new Order();
         order.Create(orderId);
-        await repository.SaveAsync(order, Token);
-        var restored = await repository.GetAsync(orderId, Token);
+        await repository.SaveAsync(order, token);
+
+        // Act
+        var restored = await repository.GetAsync(orderId, token);
+        var version = restored.Version;
+        await repository.SaveAsync(restored, token);
+
+        // Assert
         restored.Id.ShouldBe(orderId);
-        restored.Version.ShouldBe(new StreamVersion(1));
-        await repository.SaveAsync(restored, Token);
-        restored.Version.ShouldBe(new StreamVersion(1));
-        (await repository.ExistsAsync(orderId, Token)).ShouldBeTrue();
+        version.ShouldBe(new StreamVersion(1));
+        restored.Version.ShouldBe(version);
+        (await repository.ExistsAsync(orderId, token)).ShouldBeTrue();
     }
 
-    private sealed record Added(Guid Id, int Amount) : DomainEvent;
-
-    private sealed class Cart : Aggregate<Guid>
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task GetAsync_Cart_MissingAggregate_ThrowsWhileFindReturnsNull()
     {
-        public int Total { get; private set; }
-        public int ReplayCount { get; private set; }
-
-        public void Add(Guid id, int amount) => Apply(new Added(id, amount));
-
-        protected override void When(DomainEvent @event)
-        {
-            var added = (Added)@event;
-            Id = added.Id;
-            Total += added.Amount;
-            ReplayCount++;
-        }
-
-        public static Cart Restore(Guid id, int total) => new() { Id = id, Total = total };
-    }
-
-    private sealed class Events : JsonEventConverter<Cart>
-    {
-        public Events() => Register<Added>("added");
-    }
-
-    private sealed class Snapshots : ISnapshotConverter<Cart>
-    {
-        private sealed record State(Guid Id, int Total);
-
-        public string Serialize(Cart aggregate) =>
-            JsonSerializer.Serialize(new State(aggregate.Id, aggregate.Total));
-
-        public Cart? Deserialize(string data)
-        {
-            var state = JsonSerializer.Deserialize<State>(data);
-            return state == null ? null : Cart.Restore(state.Id, state.Total);
-        }
-    }
-
-    private sealed class BrokenSnapshots : ISnapshotConverter<Cart>
-    {
-        public string Serialize(Cart aggregate) => throw new JsonException();
-        public Cart Deserialize(string data) => throw new JsonException();
-    }
-
-    private sealed class TestLogger<T>(List<LogLevel> levels) : ILogger<T>
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter) => levels.Add(logLevel);
-    }
-
-    private sealed class First : IMetadataEnricher
-    {
-        public int Calls { get; private set; }
-        public void Enrich(IDictionary<string, string> metadata)
-        {
-            Calls++;
-            metadata["actor"] = "first";
-        }
-    }
-
-    private sealed class Second : IMetadataEnricher
-    {
-        public void Enrich(IDictionary<string, string> metadata) => metadata["actor"] += "-second";
-    }
-
-    private sealed class RoutingFactory(NpgsqlDataSource dataSource) : IEventStoreConnectionFactory
-    {
-        public List<StreamId> Requests { get; } = [];
-
-        public ValueTask<NpgsqlConnection> OpenConnectionAsync(StreamId streamId, CancellationToken cancellationToken)
-        {
-            Requests.Add(streamId);
-            return dataSource.OpenConnectionAsync(cancellationToken);
-        }
-    }
-
-    [Fact]
-    public async Task RepositoryReplaysSnapshotTailAndExactHistoricalVersions()
-    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        await using var scope = RepositoryScope.ForCarts(database);
+        var repo = scope.GetRepository<Cart>();
         var id = Guid.NewGuid();
-        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
-        await using var provider = new ServiceCollection()
-            .AddSingleton(source)
-            .AddEventStore(b => b.UsePostgreSql<RoutingFactory>()
-                .AddMetadataEnricher<First>()
-                .AddMetadataEnricher<Second>()
-                .AddAggregate<Cart, Guid>(a => a
-                    .UseStreamId(key => $"cart-{key}")
-                    .UseEventConverter<Events>()
-                    .UseSnapshotting<Snapshots>(every: 2)))
-            .BuildServiceProvider(validateScopes: true);
-        await using var scope = provider.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        var repo = services.GetRequiredService<IAggregateRepository<Cart, Guid>>();
-        (await repo.FindAsync(id, Token)).ShouldBeNull();
-        await Should.ThrowAsync<AggregateNotFoundException>(() => repo.GetAsync(id, Token));
 
+        // Act
+        var found = await repo.FindAsync(id, token);
+        var error = await Record.ExceptionAsync(() => repo.GetAsync(id, token));
+
+        // Assert
+        found.ShouldBeNull();
+        error.ShouldBeOfType<AggregateNotFoundException>();
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task SaveAsync_Cart_UnchangedAfterBatch_EnrichesOnceInRegistrationOrder()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        await using var scope = RepositoryScope.ForCarts(database);
+        var repo = scope.GetRepository<Cart>();
+        var id = Guid.NewGuid();
         var cart = new Cart();
         cart.Add(id, 1);
         cart.Add(id, 2);
-        await repo.SaveAsync(cart, Token);
+
+        // Act
+        await repo.SaveAsync(cart, token);
+        await repo.SaveAsync(cart, token);
+
+        // Assert
         cart.Version.Value.ShouldBe(2);
-        await repo.SaveAsync(cart, Token);
-        var enricher = services.GetServices<IMetadataEnricher>().OfType<First>().Single();
+        var enricher = scope.Get<IEnumerable<IMetadataEnricher>>().OfType<FirstEnricher>().Single();
         enricher.Calls.ShouldBe(1);
-
-        cart.Add(id, 4);
-        await repo.SaveAsync(cart, Token);
-        var current = await repo.GetAsync(id, Token);
-        current.Total.ShouldBe(7);
-        current.ReplayCount.ShouldBe(1);
-        current.Version.Value.ShouldBe(3);
-        (await repo.GetAsync(id, new StreamVersion(1), Token)).Total.ShouldBe(1);
-        (await repo.GetAsync(id, new StreamVersion(2), Token)).ReplayCount.ShouldBe(0);
-        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => repo.GetAsync(id, new StreamVersion(4), Token));
         var key = new StreamId($"cart-{id}");
-        var events = await services.GetRequiredService<IEventStore>().ReadAsync(key, Token);
+        var events = await scope.Get<IEventStore>().ReadAsync(key, token);
+        events.Count.ShouldBe(2);
         events.ShouldAllBe(e => e.Metadata["actor"] == "first-second");
-        var factory = (RoutingFactory)services.GetRequiredService<IEventStoreConnectionFactory>();
-        factory.Requests.ShouldAllBe(request => request == key);
-
-        cart.Add(id, 1);
-        current.Add(id, 2);
-        await repo.SaveAsync(cart, Token);
-        await Should.ThrowAsync<OptimisticConcurrencyException>(() => repo.SaveAsync(current, Token));
-        current.Version.Value.ShouldBe(3);
-        await Should.ThrowAsync<OptimisticConcurrencyException>(() => repo.SaveAsync(current, Token));
     }
 
-    [Theory]
-    [InlineData(null, LogLevel.Warning)]
-    [InlineData(LogLevel.Error, LogLevel.Error)]
-    [InlineData(LogLevel.None, LogLevel.None)]
-    public async Task SnapshotFailureIsRecoverableAndUsesConfiguredLevel(LogLevel? configured, LogLevel expected)
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task GetAsync_Cart_CurrentSnapshot_RestoresWithoutReplay()
     {
-        var levels = new List<LogLevel>();
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        await using var scope = RepositoryScope.ForCarts(database);
+        var repo = scope.GetRepository<Cart>();
         var id = Guid.NewGuid();
-        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
-        await using (var provider = new ServiceCollection()
-            .AddSingleton(levels)
-            .AddSingleton(typeof(ILogger<>), typeof(TestLogger<>))
-            .AddEventStore(b => b.UsePostgreSql(source)
-                .AddAggregate<Cart, Guid>(a => a
-                    .UseStreamId(key => key.ToString())
-                    .AddEvent<Added>("added")
-                    .UseSnapshotting<BrokenSnapshots>(
-                        1,
-                        configured.HasValue ? o => o.LogLevel = configured.Value : null)))
-            .BuildServiceProvider())
-        {
-            var repo = provider.GetRequiredService<IAggregateRepository<Cart, Guid>>();
-            var cart = new Cart();
-            cart.Add(id, 42);
-            await repo.SaveAsync(cart, Token);
-            await repo.SaveAsync(cart, Token);
-            cart.Version.Value.ShouldBe(1);
-            await provider.GetRequiredService<ISnapshotStore>()
-                .StoreAsync(new Snapshot(new StreamId(id.ToString()), cart.Version, "{}"), Token);
-            (await repo.GetAsync(id, Token)).Total.ShouldBe(42);
-            if (expected == LogLevel.None)
-            {
-                levels.ShouldBeEmpty();
-            }
-            else
-            {
-                levels.ShouldBe(new[] { expected, expected });
-            }
-        }
+        var cart = new Cart();
+        cart.Add(id, 1);
+        cart.Add(id, 2);
+        await repo.SaveAsync(cart, token);
 
-        await using var connection = await source.OpenConnectionAsync(Token);
-        connection.State.ShouldBe(System.Data.ConnectionState.Open);
+        // Act
+        var current = await repo.GetAsync(id, token);
+
+        // Assert
+        current.Total.ShouldBe(3);
+        current.ReplayCount.ShouldBe(0);
+        current.Version.ShouldBe(cart.Version);
+        var key = new StreamId($"cart-{id}");
+        var factory = (RoutingFactory)scope.Get<IEventStoreConnectionFactory>();
+        factory.Requests.ShouldAllBe(request => request == key);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task GetAsync_Cart_OlderSnapshot_ReplaysOnlySubsequentEvents()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        await using var scope = RepositoryScope.ForCarts(database);
+        var repo = scope.GetRepository<Cart>();
+        var id = Guid.NewGuid();
+        var cart = new Cart();
+        cart.Add(id, 1);
+        cart.Add(id, 2);
+        await repo.SaveAsync(cart, token);
+        cart.Add(id, 4);
+        await repo.SaveAsync(cart, token);
+
+        // Act
+        var current = await repo.GetAsync(id, token);
+
+        // Assert
+        current.Total.ShouldBe(7);
+        current.ReplayCount.ShouldBe(1);
+        current.Version.ShouldBe(cart.Version);
+        var key = new StreamId($"cart-{id}");
+        var factory = (RoutingFactory)scope.Get<IEventStoreConnectionFactory>();
+        factory.Requests.ShouldAllBe(request => request == key);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task SaveAsync_Cart_StaleAggregate_KeepsVersionAndPendingEvents()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        await using var scope = RepositoryScope.ForCarts(database);
+        var repo = scope.GetRepository<Cart>();
+        var id = Guid.NewGuid();
+        var cart = new Cart();
+        cart.Add(id, 1);
+        await repo.SaveAsync(cart, token);
+        var stale = await repo.GetAsync(id, token);
+        cart.Add(id, 1);
+        stale.Add(id, 2);
+        await repo.SaveAsync(cart, token);
+
+        // Act
+        var first = await Record.ExceptionAsync(() => repo.SaveAsync(stale, token));
+        var retry = await Record.ExceptionAsync(() => repo.SaveAsync(stale, token));
+
+        // Assert
+        first.ShouldBeOfType<OptimisticConcurrencyException>();
+        retry.ShouldBeOfType<OptimisticConcurrencyException>();
+        stale.Version.Value.ShouldBe(1);
+    }
+
+    [Theory(Timeout = TestTimeout.Milliseconds)]
+    [InlineData(null, LogLevel.Warning, LogLevel.Warning)]
+    [InlineData(LogLevel.Error, LogLevel.Error, LogLevel.Error)]
+    [InlineData(LogLevel.None)]
+    public async Task SaveAsync_Cart_SnapshotFailure_PreservesCommitAndUsesConfiguredLevel(
+        LogLevel? configured,
+        params LogLevel[] expected)
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var levels = new List<LogLevel>();
+        await using var scope = RepositoryScope.ForBrokenCartSnapshots(database, levels, configured);
+        var repo = scope.GetRepository<Cart>();
+        var id = Guid.NewGuid();
+        var cart = new Cart();
+        cart.Add(id, 42);
+
+        // Act
+        await repo.SaveAsync(cart, token);
+        await repo.SaveAsync(cart, token);
+        await scope.Get<ISnapshotStore>()
+            .StoreAsync(new Snapshot(new StreamId(id.ToString()), cart.Version, "{}"), token);
+        var restored = await repo.GetAsync(id, token);
+
+        // Assert
+        cart.Version.Value.ShouldBe(1);
+        restored.Total.ShouldBe(42);
+        // Serialization fails on save, then deserialization fails on load. Each failure produces one log entry.
+        levels.ShouldBe(expected);
     }
 }

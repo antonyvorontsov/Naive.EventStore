@@ -32,3 +32,7 @@ indent_size = 2
 
 [Makefile]
 indent_style = tab
+
+[examples/Cinema/**/*.cs]
+dotnet_style_prefer_is_null_check_over_reference_equality_method = true:warning
+dotnet_diagnostic.IDE0041.severity = warning

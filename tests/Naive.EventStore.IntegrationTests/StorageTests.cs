@@ -5,6 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using Microsoft.Extensions.DependencyInjection;
+using Naive.EventStore.Configuration;
+using Naive.EventStore.IntegrationTests.Infrastructure;
+using Naive.EventStore.IntegrationTests.Infrastructure.Parameters;
 using Naive.EventStore.PostgreSQL;
 using Npgsql;
 using Shouldly;
@@ -12,17 +15,240 @@ using Xunit;
 
 namespace Naive.EventStore.IntegrationTests;
 
-public sealed partial class StorageTests(Database database) : IClassFixture<Database>, IAsyncLifetime
+[Collection<DatabaseCollection>]
+public sealed class StorageTests(Database database) : IAsyncDisposable
 {
-    private static CancellationToken Token => TestContext.Current.CancellationToken;
-    private readonly StreamId _id = new(Guid.NewGuid().ToString());
-    private readonly ServiceProvider _provider = new ServiceCollection()
-        .AddEventStore(builder => builder.UsePostgreSql(database.ConnectionString))
-        .BuildServiceProvider();
-    private IEventStore Store => _provider.GetRequiredService<IEventStore>();
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task UsePostgreSql_ExternalDataSource_RemainsUsableAfterProviderDisposal()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var id = new StreamId(Guid.NewGuid().ToString());
+        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
+        var services = new ServiceCollection();
+        services.AddEventStore(store => store.UsePostgreSql(source));
 
-    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
-    public ValueTask DisposeAsync() => _provider.DisposeAsync();
+        // Act
+        await using (var provider = services.BuildServiceProvider())
+        {
+            await provider.GetRequiredService<IEventStore>().ExistsAsync(id, token);
+        }
+
+        // Assert
+        await using var connection = await source.OpenConnectionAsync(token);
+        connection.State.ShouldBe(System.Data.ConnectionState.Open);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task UsePostgreSql_ConnectionString_IsolatesHostDataSource()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var hostSettings = new NpgsqlConnectionStringBuilder(database.ConnectionString) { Database = "host_db" };
+        await using var host = NpgsqlDataSource.Create(hostSettings.ConnectionString);
+        var services = new ServiceCollection();
+        services.AddSingleton(host);
+        services.AddEventStore(store => store.UsePostgreSql(database.ConnectionString));
+
+        // Act
+        await using var provider = services.BuildServiceProvider();
+
+        var factory = provider.GetRequiredService<IEventStoreConnectionFactory>();
+        await using var connection = await factory.OpenConnectionAsync(id, token);
+
+        // Assert
+        provider.GetServices<NpgsqlDataSource>().Single().ShouldBeSameAs(host);
+        connection.Database.ShouldBe(new NpgsqlConnectionStringBuilder(database.ConnectionString).Database);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task ReadAsync_InclusiveRange_PreservesOrderMetadataAndOccurrenceTime()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var version = await store.AppendAsync(id, StreamVersion.Zero, [Event("1"), Event("2")], token);
+        var latest = await store.AppendAsync(id, version, [Event("3")], token);
+
+        // Act
+        var events = await store.ReadAsync(id, new StreamVersion(2), new StreamVersion(3), token);
+
+        // Assert
+        version.Value.ShouldBe(2);
+        latest.Value.ShouldBe(3);
+        (await store.ExistsAsync(id, token)).ShouldBeTrue();
+        events.Select(e => e.Number.Value).ShouldBe(new long[] { 2, 3 });
+        events.Select(e => e.Data).ShouldBe(new[] { "2", "3" });
+        events[0].Metadata["actor"].ShouldBe("test");
+        events[0].OccurredAt.ShouldBe(Event().OccurredAt);
+        (await store.ReadAsync(id, new StreamVersion(3), token)).Count.ShouldBe(1);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task AppendAsync_ConcurrentWriters_OnlyOneCommits()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var version = await store.AppendAsync(id, StreamVersion.Zero, [Event()], token);
+
+        // Act
+        var results = await Task.WhenAll(
+            TryAppendAsync(store, id, version, token),
+            TryAppendAsync(store, id, version, token));
+
+        // Assert
+        results.Count(success => success).ShouldBe(1);
+        (await store.ReadAsync(id, token)).Count.ShouldBe(3);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task ReadAsync_MissingStream_ReturnsEmptyHistory()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+
+        // Act
+        var events = await store.ReadAsync(id, token);
+
+        // Assert
+        events.ShouldBeEmpty();
+        (await store.ExistsAsync(id, token)).ShouldBeFalse();
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task AppendAsync_ExistingStream_ZeroExpectedVersion_RejectsBatch()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        await store.AppendAsync(id, StreamVersion.Zero, [Event()], token);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => store.AppendAsync(id, StreamVersion.Zero, [Event()], token));
+
+        // Assert
+        error.ShouldBeOfType<OptimisticConcurrencyException>();
+        (await store.ReadAsync(id, token)).Count.ShouldBe(1);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task AppendAsync_MissingStream_PositiveExpectedVersion_RejectsBatch()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var version = new StreamVersion(1);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => store.AppendAsync(id, version, [Event()], token));
+
+        // Assert
+        error.ShouldBeOfType<OptimisticConcurrencyException>();
+        (await store.ExistsAsync(id, token)).ShouldBeFalse();
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task AppendAsync_EmptyBatch_RejectsWithoutCreatingStream()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var events = Array.Empty<EventData>();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => store.AppendAsync(id, StreamVersion.Zero, events, token));
+
+        // Assert
+        error.ShouldBeOfType<ArgumentException>();
+        (await store.ExistsAsync(id, token)).ShouldBeFalse();
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task AppendAsync_InvalidJson_RollsBackVersionAndWholeBatch()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var version = await store.AppendAsync(id, StreamVersion.Zero, [Event()], token);
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            store.AppendAsync(id, version, [Event(), Event("{")], token));
+
+        // Assert
+        error.ShouldBeOfType<PostgresException>();
+        (await store.ReadAsync(id, token)).Count.ShouldBe(1);
+        (await store.AppendAsync(id, version, [Event()], token)).Value.ShouldBe(2);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task AppendAsync_OlderStream_UsesOriginalPartition()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var created = DateTime.UtcNow.AddMonths(-1);
+        await SeedStreamAsync(id, created, token);
+
+        // Act
+        await store.AppendAsync(id, new StreamVersion(1), [Event()], token);
+
+        // Assert
+        var partitions = await ReadPartitionsAsync(id, token);
+        partitions.Single().ShouldBe($"events_{created:yyyy_MM}");
+        (await store.ReadAsync(id, token)).Count.ShouldBe(2);
+    }
+
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task StoreAsync_DelayedSnapshot_PreservesNewerState()
+    {
+        // Arrange
+        using var timeout = TestTimeout.Start();
+        var token = timeout.Token;
+        var store = GetStore<IEventStore>();
+        var id = new StreamId(Guid.NewGuid().ToString());
+        var snapshots = GetStore<ISnapshotStore>();
+        await store.AppendAsync(id, StreamVersion.Zero, [Event(), Event()], token);
+        var latest = new Snapshot(id, new StreamVersion(2), "2");
+        await snapshots.StoreAsync(latest, token);
+
+        // Act
+        await snapshots.StoreAsync(new Snapshot(id, new StreamVersion(1), "1"), token);
+
+        // Assert
+        (await snapshots.LoadAsync(id, token)).ShouldBe(latest);
+    }
+
+    private ServiceProvider? _provider;
+
+    private T GetStore<T>() where T : notnull
+    {
+        _provider ??= new ServiceCollection()
+            .AddEventStore(builder => builder.UsePostgreSql(database.ConnectionString))
+            .BuildServiceProvider();
+        return _provider.GetRequiredService<T>();
+    }
 
     private static EventData Event(string payload = "{}") =>
         new(
@@ -31,89 +257,25 @@ public sealed partial class StorageTests(Database database) : IClassFixture<Data
             new Dictionary<string, string> { ["actor"] = "test" },
             DateTimeOffset.Parse("2023-01-02T03:04:05+03:00"));
 
-    [Fact]
-    public async Task ConnectionStringRegistrationIsIsolatedFromTheHostDataSource()
+    private static async Task<bool> TryAppendAsync(
+        IEventStore store,
+        StreamId id,
+        StreamVersion version,
+        CancellationToken cancellationToken)
     {
-        var hostSettings = new NpgsqlConnectionStringBuilder(database.ConnectionString) { Database = "host_db" };
-        await using var host = NpgsqlDataSource.Create(hostSettings.ConnectionString);
-        var services = new ServiceCollection();
-        services.AddSingleton(host);
-        services.AddEventStore(store => store.UsePostgreSql(database.ConnectionString));
-
-        await using var provider = services.BuildServiceProvider();
-        provider.GetServices<NpgsqlDataSource>().Single().ShouldBeSameAs(host);
-        var factory = provider.GetRequiredService<IEventStoreConnectionFactory>();
-        await using var connection = await factory.OpenConnectionAsync(_id, Token);
-        connection.Database.ShouldBe(new NpgsqlConnectionStringBuilder(database.ConnectionString).Database);
-    }
-
-    [Fact]
-    public async Task AppendAndReadPreserveOrderRangesMetadataAndOccurrenceTime()
-    {
-        (await Store.ExistsAsync(_id, Token)).ShouldBeFalse();
-        (await Store.ReadAsync(_id, Token)).ShouldBeEmpty();
-        var version = await Store.AppendAsync(_id, StreamVersion.Zero, [Event("1"), Event("2")], Token);
-        version.ShouldBe(new StreamVersion(2));
-        (await Store.ExistsAsync(_id, Token)).ShouldBeTrue();
-        (await Store.AppendAsync(_id, version, [Event("3")], Token)).Value.ShouldBe(3);
-        var events = await Store.ReadAsync(_id, new StreamVersion(2), new StreamVersion(3), Token);
-        events.Select(e => e.Number.Value).ShouldBe(new long[] { 2, 3 });
-        events.Select(e => e.Data).ShouldBe(new[] { "2", "3" });
-        events[0].Metadata["actor"].ShouldBe("test");
-        events[0].OccurredAt.ShouldBe(Event().OccurredAt);
-        (await Store.ReadAsync(_id, new StreamVersion(3), Token)).Count.ShouldBe(1);
-    }
-
-    [Fact]
-    public async Task ConcurrentWritersCannotBothCommit()
-    {
-        var version = await Store.AppendAsync(_id, StreamVersion.Zero, [Event()], Token);
-        async Task<bool> WriteAsync()
+        try
         {
-            try
-            {
-                await Store.AppendAsync(_id, version, [Event(), Event()], Token);
-                return true;
-            }
-            catch (OptimisticConcurrencyException)
-            {
-                return false;
-            }
+            await store.AppendAsync(id, version, [Event(), Event()], cancellationToken);
+            return true;
         }
-
-        var results = await Task.WhenAll(WriteAsync(), WriteAsync());
-        results.Count(success => success).ShouldBe(1);
-        (await Store.ReadAsync(_id, Token)).Count.ShouldBe(3);
+        catch (OptimisticConcurrencyException)
+        {
+            return false;
+        }
     }
 
-    [Fact]
-    public async Task RejectsMissingOrAlreadyCreatedStreamAndEmptyBatch()
+    private async Task SeedStreamAsync(StreamId id, DateTime created, CancellationToken cancellationToken)
     {
-        await Should.ThrowAsync<OptimisticConcurrencyException>(() =>
-            Store.AppendAsync(_id, new StreamVersion(1), [Event()], Token));
-        await Should.ThrowAsync<ArgumentException>(() =>
-            Store.AppendAsync(_id, StreamVersion.Zero, [], Token));
-        (await Store.ExistsAsync(_id, Token)).ShouldBeFalse();
-        await Store.AppendAsync(_id, StreamVersion.Zero, [Event()], Token);
-        await Should.ThrowAsync<OptimisticConcurrencyException>(() =>
-            Store.AppendAsync(_id, StreamVersion.Zero, [Event()], Token));
-    }
-
-    [Fact]
-    public async Task InvalidJsonRollsBackVersionAndWholeBatch()
-    {
-        var version = await Store.AppendAsync(_id, StreamVersion.Zero, [Event()], Token);
-        await Should.ThrowAsync<PostgresException>(() =>
-            Store.AppendAsync(_id, version, [Event(), Event("{")], Token));
-        (await Store.ReadAsync(_id, Token)).Count.ShouldBe(1);
-        (await Store.AppendAsync(_id, version, [Event()], Token)).Value.ShouldBe(2);
-    }
-
-    [Fact]
-    public async Task AppendToOlderStreamUsesOriginalPartition()
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        var created = DateTime.UtcNow.AddMonths(-1);
         const string insert = $"""
             INSERT INTO streams VALUES (
                 @{nameof(SeedStreamParameters.StreamId)}, 1,
@@ -123,36 +285,24 @@ public sealed partial class StorageTests(Database database) : IClassFixture<Data
                 @{nameof(SeedStreamParameters.StreamId)}, 1, 'created', jsonb_build_object(), jsonb_build_object(),
                 @{nameof(SeedStreamParameters.Created)}, @{nameof(SeedStreamParameters.Created)});
             """;
-        await connection.ExecuteAsync(insert, new SeedStreamParameters(_id, created));
-        await Store.AppendAsync(_id, new StreamVersion(1), [Event()], Token);
+        var command = new CommandDefinition(
+            insert,
+            new SeedStreamParameters(id, created),
+            cancellationToken: cancellationToken);
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.ExecuteAsync(command);
+    }
+
+    private async Task<IEnumerable<string>> ReadPartitionsAsync(StreamId id, CancellationToken cancellationToken)
+    {
         const string select = $"""
             SELECT DISTINCT tableoid::regclass::text FROM events
             WHERE stream_id = @{nameof(PartitionParameters.StreamId)}
             """;
-        var partitions = await connection.QueryAsync<string>(select, new PartitionParameters(_id));
-        partitions.Single().ShouldBe($"events_{created:yyyy_MM}");
-        (await Store.ReadAsync(_id, Token)).Count.ShouldBe(2);
+        var command = new CommandDefinition(select, new PartitionParameters(id), cancellationToken: cancellationToken);
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        return await connection.QueryAsync<string>(command);
     }
 
-    private sealed class SeedStreamParameters(StreamId streamId, DateTime created)
-    {
-        public string StreamId { get; } = streamId.Value;
-        public DateTime Created { get; } = created;
-    }
-
-    private sealed class PartitionParameters(StreamId streamId)
-    {
-        public string StreamId { get; } = streamId.Value;
-    }
-
-    [Fact]
-    public async Task DelayedSnapshotCannotReplaceNewerState()
-    {
-        var snapshots = _provider.GetRequiredService<ISnapshotStore>();
-        await Store.AppendAsync(_id, StreamVersion.Zero, [Event(), Event()], Token);
-        var latest = new Snapshot(_id, new StreamVersion(2), "2");
-        await snapshots.StoreAsync(latest, Token);
-        await snapshots.StoreAsync(new Snapshot(_id, new StreamVersion(1), "1"), Token);
-        (await snapshots.LoadAsync(_id, Token)).ShouldBe(latest);
-    }
+    public ValueTask DisposeAsync() => _provider?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

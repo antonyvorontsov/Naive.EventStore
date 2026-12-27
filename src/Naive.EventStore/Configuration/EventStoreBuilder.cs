@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Naive.EventStore;
+namespace Naive.EventStore.Configuration;
 
 public sealed class EventStoreBuilder
 {
@@ -16,17 +16,15 @@ public sealed class EventStoreBuilder
     public EventStoreBuilder AddMetadataEnricher<TEnricher>(ServiceLifetime lifetime = ServiceLifetime.Scoped)
         where TEnricher : class, IMetadataEnricher
     {
-        if (!Enum.IsDefined(lifetime))
-        {
-            throw new ArgumentOutOfRangeException(nameof(lifetime));
-        }
+        lifetime.ThrowIfUndefined();
 
         Services.Add(new ServiceDescriptor(typeof(IMetadataEnricher), typeof(TEnricher), lifetime));
         return this;
     }
 
     /// <summary>Registers a scoped repository, a stream ID mapping and event conversion for this aggregate.</summary>
-    public EventStoreBuilder AddAggregate<TAggregate, TId>(Action<AggregateBuilder<TAggregate, TId>> configure)
+    public EventStoreBuilder AddAggregate<TAggregate, TId>(
+        Action<AggregateConfigurationBuilder<TAggregate, TId>> configure)
         where TAggregate : Aggregate<TId>, new()
         where TId : notnull
     {
@@ -36,7 +34,7 @@ public sealed class EventStoreBuilder
             throw new InvalidOperationException($"Aggregate '{typeof(TAggregate)}' is already registered.");
         }
 
-        var aggregate = new AggregateBuilder<TAggregate, TId>();
+        var aggregate = new AggregateConfigurationBuilder<TAggregate, TId>();
         configure(aggregate);
         aggregate.Register(this);
         return this;

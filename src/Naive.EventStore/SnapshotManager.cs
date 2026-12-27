@@ -13,15 +13,12 @@ internal sealed class SnapshotManager<TAggregate, TId>(
     where TAggregate : Aggregate<TId>
     where TId : notnull
 {
-    public async Task<TAggregate?> LoadAsync(
-        StreamId streamId,
-        StreamVersion? target,
-        CancellationToken cancellationToken)
+    public async Task<TAggregate?> LoadAsync(StreamId streamId, CancellationToken cancellationToken)
     {
         try
         {
             var snapshot = await store.LoadAsync(streamId, cancellationToken);
-            if (snapshot == null || snapshot.Version.Value > target?.Value)
+            if (snapshot is null)
             {
                 return null;
             }

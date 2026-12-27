@@ -18,8 +18,12 @@ internal static class DemoDatabase
         {
             await database.StartAsync(cancellationToken);
             var now = DateTime.UtcNow;
-            var sql = Sql.PartitionedEventStore + Environment.NewLine
-                + Sql.CreateMonthlyPartition(now.Year, now.Month);
+            var next = now.AddMonths(1);
+            var sql = string.Join(
+                Environment.NewLine,
+                Sql.PartitionedEventStore,
+                Sql.CreateMonthlyPartition(now.Year, now.Month),
+                Sql.CreateMonthlyPartition(next.Year, next.Month));
             var result = await database.ExecScriptAsync(sql, cancellationToken);
             if (result.ExitCode != 0)
             {

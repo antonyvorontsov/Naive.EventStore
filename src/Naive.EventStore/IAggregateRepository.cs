@@ -16,9 +16,6 @@ public interface IAggregateRepository<TAggregate, in TId>
     /// <summary>Loads the current state or throws <see cref="AggregateNotFoundException"/>.</summary>
     Task<TAggregate> GetAsync(TId id, CancellationToken cancellationToken);
 
-    /// <summary>Replays through the specified version, inclusive. The version must exist.</summary>
-    Task<TAggregate> GetAsync(TId id, StreamVersion version, CancellationToken cancellationToken);
-
     /// <summary>Appends pending events atomically. An unchanged aggregate requires no storage calls.</summary>
     /// <exception cref="OptimisticConcurrencyException">Another writer changed this stream.</exception>
     Task SaveAsync(TAggregate aggregate, CancellationToken cancellationToken);

@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
+using Naive.EventStore.PostgreSQL.Parameters;
 
 namespace Naive.EventStore.PostgreSQL;
 
@@ -47,18 +48,6 @@ internal sealed class PostgresSnapshotStore(IEventStoreConnectionFactory factory
             cancellationToken: cancellationToken);
         await using var connection = await factory.OpenConnectionAsync(snapshot.StreamId, cancellationToken);
         await connection.ExecuteAsync(command);
-    }
-
-    private sealed class LoadSnapshotParameters(StreamId streamId)
-    {
-        public string StreamId { get; } = streamId.Value;
-    }
-
-    private sealed class StoreSnapshotParameters(Snapshot snapshot)
-    {
-        public string StreamId { get; } = snapshot.StreamId.Value;
-        public long Version { get; } = snapshot.Version.Value;
-        public string Data { get; } = snapshot.Data;
     }
 
     private sealed record SnapshotRow(long Version, string Data);
