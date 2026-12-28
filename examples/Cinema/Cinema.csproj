@@ -6,6 +6,9 @@
   <ItemGroup>
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/Naive.EventStore.PostgreSQL/Naive.EventStore.PostgreSQL.csproj" />
     <ProjectReference Include="../../src/Naive.EventStore.PostgreSQL.Migrations/Naive.EventStore.PostgreSQL.Migrations.csproj" />
   </ItemGroup>

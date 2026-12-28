@@ -14,6 +14,6 @@ internal sealed class CartSnapshotConverter : ISnapshotConverter<Cart>
     public Cart? Deserialize(string data)
     {
         var state = JsonSerializer.Deserialize<State>(data);
-        return state is null ? null : Cart.Restore(state.Id, state.Total);
+        return state is null ? null : Cart.RestoreSnapshot(state.Id, state.Total);
     }
 }

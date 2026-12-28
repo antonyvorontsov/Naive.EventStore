@@ -8,27 +8,29 @@ Each stream tracks one booking. The example has no screening-wide seat inventory
 
 ### Domain
 
-A `Booking` records two kinds of events.
+The aggregate uses [BookingId, Movie and Seat](Domain/ValueObjects/) so the compiler catches swapped arguments. When raising an event, it unwraps each value into a string. Replay rebuilds the value objects from those strings.
+
+Both events carry the booking ID in `RequestId`. The first event establishes `Booking.Id`, and cancellation uses that same ID.
 
 ```csharp
 public static class BookingEvents
 {
     public sealed record SeatBooked(string RequestId, string Movie, string Seat) : DomainEvent;
-    public sealed record BookingCancelled : DomainEvent;
+    public sealed record BookingCancelled(string RequestId) : DomainEvent;
 }
 ```
 
 `Book` checks the current state before raising `SeatBooked`. Both `Apply` and replay call `When`. Only `Apply` queues an event for the next save.
 
 ```csharp
-public Result<Booking> Book(string requestId, string movie, string seat)
+public Result<Booking> Book(BookingId id, Movie movie, Seat seat)
 {
     if (Status != BookingStatus.Empty)
     {
         return Result<Booking>.Conflict("This booking already exists.");
     }
 
-    Apply(new SeatBooked(requestId, movie, seat));
+    Apply(new SeatBooked(id.Value, movie.Value, seat.Value));
     return Result<Booking>.Success(this);
 }
 
@@ -39,9 +41,9 @@ protected override void When(DomainEvent @event)
 
 private void On(SeatBooked booked)
 {
-    Id = booked.RequestId;
-    Movie = booked.Movie;
-    Seat = booked.Seat;
+    Id = new BookingId(booked.RequestId);
+    Movie = new Movie(booked.Movie);
+    Seat = new Seat(booked.Seat);
     Status = BookingStatus.Booked;
 }
 
@@ -54,16 +56,19 @@ Save the booking before reading its committed version.
 
 ```csharp
 var booking = new Booking();
-var result = booking.Book(request.RequestId, request.Movie, request.Seat);
+var result = booking.Book(
+    new BookingId(request.RequestId),
+    new Movie(request.Movie),
+    new Seat(request.Seat));
 if (result.IsSuccess)
 {
     await repository.SaveAsync(booking, cancellationToken);
 }
 
 return result.Map(value => new BookingDto(
-    value.Id,
-    value.Movie,
-    value.Seat,
+    value.Id.Value,
+    value.Movie.Value,
+    value.Seat.Value,
     value.Status.ToString(),
     value.Version.Value));
 ```
@@ -73,16 +78,16 @@ return result.Map(value => new BookingDto(
 The repository replays the stream. The handler returns the current state as a DTO.
 
 ```csharp
-var booking = await repository.FindAsync(request.RequestId, cancellationToken);
+var booking = await repository.FindAsync(new BookingId(request.RequestId), cancellationToken);
 if (booking is null)
 {
     return Result<BookingDto>.NotFound("Booking not found.");
 }
 
 var dto = new BookingDto(
-    booking.Id,
-    booking.Movie,
-    booking.Seat,
+    booking.Id.Value,
+    booking.Movie.Value,
+    booking.Seat.Value,
     booking.Status.ToString(),
     booking.Version.Value);
 return Result<BookingDto>.Success(dto);
@@ -94,7 +99,7 @@ return Result<BookingDto>.Success(dto);
 services.AddEventStore(store => store
     .UsePostgreSql(connectionString)
     .AddMetadataEnricher<RequestMetadataEnricher>()
-    .AddAggregate<Booking, string>(booking => booking
+    .AddAggregate<Booking, BookingId>(booking => booking
         .UseStreamId(GetEventsHandler.StreamKey)
         .AddEvent<BookingEvents.SeatBooked>("seat-booked")
         .AddEvent<BookingEvents.BookingCancelled>("booking-cancelled")));

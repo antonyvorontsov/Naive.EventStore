@@ -10,6 +10,9 @@
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <PackageReference Include="Shouldly" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/Naive.EventStore/Naive.EventStore.csproj" />
   </ItemGroup>
 </Project>

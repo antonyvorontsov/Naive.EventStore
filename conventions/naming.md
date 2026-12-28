@@ -4,6 +4,7 @@ Name types after their responsibility. Use PascalCase for types, prefix interfac
 
 | Role | Examples |
 | --- | --- |
+| [Domain event](events.md#name-events-as-business-facts) | `CartCreated`, `CartDeleted`, `ItemAddedToCart` |
 | Application operation | `BookSeatCommand`, `GetBookingQuery`, `BookSeatHandler` |
 | HTTP contract | `BookSeatRequest`, `BookingResponse`, `BookSeatRequestValidator` |
 | Application output | `BookingDto` |

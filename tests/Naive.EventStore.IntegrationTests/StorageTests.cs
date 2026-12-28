@@ -18,7 +18,7 @@ namespace Naive.EventStore.IntegrationTests;
 [Collection<DatabaseCollection>]
 public sealed class StorageTests(Database database) : IAsyncDisposable
 {
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task UsePostgreSql_ExternalDataSource_RemainsUsableAfterProviderDisposal()
     {
         // Arrange
@@ -40,7 +40,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         connection.State.ShouldBe(System.Data.ConnectionState.Open);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task UsePostgreSql_ConnectionString_IsolatesHostDataSource()
     {
         // Arrange
@@ -64,7 +64,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         connection.Database.ShouldBe(new NpgsqlConnectionStringBuilder(database.ConnectionString).Database);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task ReadAsync_InclusiveRange_PreservesOrderMetadataAndOccurrenceTime()
     {
         // Arrange
@@ -89,7 +89,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ReadAsync(id, new StreamVersion(3), token)).Count.ShouldBe(1);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task AppendAsync_ConcurrentWriters_OnlyOneCommits()
     {
         // Arrange
@@ -109,7 +109,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ReadAsync(id, token)).Count.ShouldBe(3);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task ReadAsync_MissingStream_ReturnsEmptyHistory()
     {
         // Arrange
@@ -126,7 +126,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ExistsAsync(id, token)).ShouldBeFalse();
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task AppendAsync_ExistingStream_ZeroExpectedVersion_RejectsBatch()
     {
         // Arrange
@@ -144,7 +144,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ReadAsync(id, token)).Count.ShouldBe(1);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task AppendAsync_MissingStream_PositiveExpectedVersion_RejectsBatch()
     {
         // Arrange
@@ -162,7 +162,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ExistsAsync(id, token)).ShouldBeFalse();
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task AppendAsync_EmptyBatch_RejectsWithoutCreatingStream()
     {
         // Arrange
@@ -180,7 +180,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ExistsAsync(id, token)).ShouldBeFalse();
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task AppendAsync_InvalidJson_RollsBackVersionAndWholeBatch()
     {
         // Arrange
@@ -200,7 +200,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.AppendAsync(id, version, [Event()], token)).Value.ShouldBe(2);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task AppendAsync_OlderStream_UsesOriginalPartition()
     {
         // Arrange
@@ -220,7 +220,7 @@ public sealed class StorageTests(Database database) : IAsyncDisposable
         (await store.ReadAsync(id, token)).Count.ShouldBe(2);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task StoreAsync_DelayedSnapshot_PreservesNewerState()
     {
         // Arrange

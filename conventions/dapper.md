@@ -1,11 +1,19 @@
 # Dapper queries
 
 - Give each query its own `internal sealed` parameter class in `Parameters/`. Convert domain inputs to database values there.
+- Define each query result model as a top-level `internal sealed record` with the suffix `Row`. Give it a matching file in `Rows/` and use the provider's `Rows` namespace. Keep scalar results such as `bool` unwrapped.
 - Use `nameof` for placeholders and result aliases. Bind values with Dapper. Reserve interpolation for identifiers controlled by the code.
 - Put each column in long `SELECT`, `INSERT` and `VALUES` lists on a separate line. Keep the column order aligned between the insert and its source.
 - Pass the active transaction and cancellation token to each write. The caller controls commit and rollback.
 
 ## ✅ Do
+
+```csharp
+// Rows/SnapshotRow.cs
+namespace Naive.EventStore.PostgreSQL.Rows;
+
+internal sealed record SnapshotRow(long Version, string Data);
+```
 
 ```csharp
 const string sql = $"""
@@ -26,6 +34,13 @@ var command = new CommandDefinition(
 ```
 
 ## ❌ Avoid
+
+```csharp
+internal sealed class PostgresSnapshotStore
+{
+    private sealed record SnapshotRow(long Version, string Data);
+}
+```
 
 ```csharp
 var sql = $"SELECT number, event_type, event_data FROM events WHERE stream_id = '{streamId.Value}'";

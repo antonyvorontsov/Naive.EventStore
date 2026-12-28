@@ -8,16 +8,16 @@
 ## ✅ Do
 
 ```csharp
-var booking = await repository.FindAsync(request.RequestId, cancellationToken);
+var booking = await repository.FindAsync(new BookingId(request.RequestId), cancellationToken);
 if (booking is null)
 {
     return Result<BookingDto>.NotFound("Booking not found.");
 }
 
 var dto = new BookingDto(
-    booking.Id,
-    booking.Movie,
-    booking.Seat,
+    booking.Id.Value,
+    booking.Movie.Value,
+    booking.Seat.Value,
     booking.Status.ToString(),
     booking.Version.Value);
 return Result<BookingDto>.Success(dto);
@@ -26,7 +26,7 @@ return Result<BookingDto>.Success(dto);
 ## ❌ Avoid
 
 ```csharp
-var booking = await repository.GetAsync(request.RequestId, cancellationToken);
+var booking = await repository.GetAsync(new BookingId(request.RequestId), cancellationToken);
 return Result<Booking>.Success(booking);
 ```
 

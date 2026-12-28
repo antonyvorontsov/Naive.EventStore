@@ -2,6 +2,8 @@
 
 Use `StreamId` for stream keys and `StreamVersion` for versions, event numbers and read bounds. Keep conversions explicit. Validate values in the constructor and expose meaningful predicates on the type. Use `.Value` at boundaries such as Dapper parameter mapping.
 
+Keep domain types inside the aggregate and follow the [flat event payload convention](events.md#keep-event-payloads-flat) when recording changes.
+
 ## ✅ Do
 
 ```csharp

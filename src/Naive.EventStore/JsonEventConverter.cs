@@ -68,8 +68,7 @@ public class JsonEventConverter<TAggregate> : IEventConverter<TAggregate>
                 $"Unknown event name '{storedEvent.EventType}' for {typeof(TAggregate)}.");
         }
 
-        var result = (DomainEvent?)JsonSerializer.Deserialize(storedEvent.Data, type, _options)
+        return (DomainEvent?)JsonSerializer.Deserialize(storedEvent.Data, type, _options)
             ?? throw new JsonException($"Expected an event of type '{type}'.");
-        return result with { OccurredAt = storedEvent.OccurredAt };
     }
 }

@@ -5,5 +5,5 @@ namespace Naive.EventStore.UnitTests.Domains.Carts.Converters;
 
 internal sealed class CartConverter : JsonEventConverter<Cart>
 {
-    public CartConverter() => Register<Created>("created", "cart-created-v1");
+    public CartConverter() => Register<CartCreated>("created", "cart-created-v1");
 }

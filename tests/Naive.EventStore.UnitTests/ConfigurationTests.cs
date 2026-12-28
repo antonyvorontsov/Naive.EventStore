@@ -21,7 +21,7 @@ public sealed class ConfigurationTests
     {
         // Arrange
         var converter = new CartConverter();
-        var stored = Stored("cart-created-v1", """{"CartId":1}""");
+        var stored = Stored("cart-created-v1", """{"CartId":1,"OccurredAt":"1970-01-01T00:00:00Z"}""");
 
         // Act
         var @event = converter.Deserialize(stored);
@@ -30,7 +30,23 @@ public sealed class ConfigurationTests
         // Assert
         @event.OccurredAt.ShouldBe(DateTimeOffset.UnixEpoch);
         name.ShouldBe("created");
-        data.ShouldBe(stored.Data);
+        var payload = JsonSerializer.Deserialize<JsonElement>(data);
+        payload.GetProperty("CartId").GetInt32().ShouldBe(1);
+        payload.GetProperty("OccurredAt").GetDateTimeOffset().ShouldBe(stored.OccurredAt);
+    }
+
+    [Fact]
+    public void Deserialize_ConflictingTimestamps_UsesEventJsonOccurrenceTime()
+    {
+        // Arrange
+        var converter = new CartConverter();
+        var stored = Stored("created", """{"CartId":1,"OccurredAt":"2026-01-01T00:00:00Z"}""");
+
+        // Act
+        var restored = converter.Deserialize(stored);
+
+        // Assert
+        restored.OccurredAt.ShouldBe(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
     }
 
     [Fact]
@@ -53,7 +69,7 @@ public sealed class ConfigurationTests
         var converter = new CartConverter();
 
         // Act
-        var error = Record.Exception(() => converter.Serialize(new Deleted()));
+        var error = Record.Exception(() => converter.Serialize(new CartDeleted(1)));
 
         // Assert
         error.ShouldBeOfType<InvalidOperationException>();
@@ -68,17 +84,23 @@ public sealed class ConfigurationTests
         services.AddEventStore(b => b.AddAggregate<Cart, int>(a => a
             .UseStreamId(id => $"cart-{id}")
             .ConfigureJson(o => o.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower)
-            .AddEvent<Created>("created")));
+            .AddEvent<CartCreated>("created")));
         using var provider = services.BuildServiceProvider();
         var converter = provider.GetRequiredService<IEventConverter<Cart>>();
+        var created = new CartCreated(1) { OccurredAt = DateTimeOffset.UnixEpoch };
 
         // Act
-        var (_, data) = converter.Serialize(new Created(1));
+        var (_, data) = converter.Serialize(created);
+        var defaultData = new CartConverter().Serialize(created).Data;
 
         // Assert
-        data.ShouldBe("""{"cart_id":1}""");
-        converter.Deserialize(Stored("created", data)).ShouldBeOfType<Created>().CartId.ShouldBe(1);
-        new CartConverter().Serialize(new Created(1)).Data.ShouldBe("""{"CartId":1}""");
+        var payload = JsonSerializer.Deserialize<JsonElement>(data);
+        payload.GetProperty("cart_id").GetInt32().ShouldBe(1);
+        payload.GetProperty("occurred_at").GetDateTimeOffset().ShouldBe(created.OccurredAt);
+        converter.Deserialize(Stored("created", data)).ShouldBeOfType<CartCreated>().CartId.ShouldBe(1);
+        var defaultPayload = JsonSerializer.Deserialize<JsonElement>(defaultData);
+        defaultPayload.GetProperty("CartId").GetInt32().ShouldBe(1);
+        defaultPayload.GetProperty("OccurredAt").GetDateTimeOffset().ShouldBe(created.OccurredAt);
     }
 
     [Fact]
@@ -87,13 +109,13 @@ public sealed class ConfigurationTests
         // Arrange
         (Action<AggregateConfigurationBuilder<Cart, int>> Configure, string Message)[] cases =
         [
-            (a => a.AddEvent<Created>("created"), "stream ID"),
+            (a => a.AddEvent<CartCreated>("created"), "stream ID"),
             (a => a.UseStreamId(id => id.ToString()), "converter"),
-            (a => a.AddEvent<Created>("created").AddEvent<Deleted>("created"), "already registered"),
-            (a => a.AddEvent<Created>("created", "alias", "alias"), "already registered"),
-            (a => a.AddEvent<Created>("created").AddEvent<Created>("other"), "already registered"),
-            (a => a.UseEventConverter<CartConverter>().AddEvent<Created>("x"), "AddEvent"),
-            (a => a.AddEvent<Created>("x").UseEventConverter<CartConverter>(), "already configured"),
+            (a => a.AddEvent<CartCreated>("created").AddEvent<CartDeleted>("created"), "already registered"),
+            (a => a.AddEvent<CartCreated>("created", "alias", "alias"), "already registered"),
+            (a => a.AddEvent<CartCreated>("created").AddEvent<CartCreated>("other"), "already registered"),
+            (a => a.UseEventConverter<CartConverter>().AddEvent<CartCreated>("x"), "AddEvent"),
+            (a => a.AddEvent<CartCreated>("x").UseEventConverter<CartConverter>(), "already configured"),
         ];
 
         foreach (var (configure, message) in cases)

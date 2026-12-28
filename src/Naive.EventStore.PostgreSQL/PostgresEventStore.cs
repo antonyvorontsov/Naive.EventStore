@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using Naive.EventStore.PostgreSQL.Parameters;
+using Naive.EventStore.PostgreSQL.Rows;
 using Npgsql;
 
 namespace Naive.EventStore.PostgreSQL;
@@ -190,19 +190,5 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
         }
 
         return rows.Select(row => row.ToStoredEvent(streamId)).ToArray();
-    }
-
-    private sealed record StreamRow(long Version, DateTime CreatedAt);
-
-    private sealed record EventRow(long Number, string EventType, string Data, string Metadata, DateTime OccurredAt)
-    {
-        public StoredEvent ToStoredEvent(StreamId streamId) => new(
-            streamId,
-            new StreamVersion(Number),
-            EventType,
-            Data,
-            JsonSerializer.Deserialize<Dictionary<string, string>>(Metadata)
-                ?? throw new JsonException("Expected an object for event metadata."),
-            OccurredAt);
     }
 }

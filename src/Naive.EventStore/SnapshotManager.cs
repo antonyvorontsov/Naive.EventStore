@@ -42,8 +42,12 @@ internal sealed class SnapshotManager<TAggregate, TId>(
 
     public async Task SaveIfDueAsync(StreamId streamId, TAggregate aggregate, CancellationToken cancellationToken)
     {
-        if (aggregate.Version.Value - aggregate.SnapshotVersion.Value < policy.Every ||
-            cancellationToken.IsCancellationRequested)
+        if (aggregate.Version.Value - aggregate.SnapshotVersion.Value < policy.Every)
+        {
+            return;
+        }
+
+        if (cancellationToken.IsCancellationRequested)
         {
             return;
         }

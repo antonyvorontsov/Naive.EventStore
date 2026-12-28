@@ -24,11 +24,12 @@ internal static class BookingApi
     {
         var bookings = app.MapGroup("/bookings");
         bookings.AddEndpointFilter<RequestValidationFilter>();
-        bookings.MapGet("/{requestId}", GetAsync);
-        bookings.MapGet("/{requestId}/events", GetEventsAsync);
-
         bookings.MapPost("/", BookAsync);
-        bookings.MapPost("/{requestId}/cancel", CancelAsync);
+
+        var booking = bookings.MapGroup("/{requestId:regex(^[a-zA-Z0-9_-]+$)}");
+        booking.MapGet("/", GetAsync);
+        booking.MapGet("/events", GetEventsAsync);
+        booking.MapPost("/cancel", CancelAsync);
     }
 
     private static async Task<IResult> BookAsync(

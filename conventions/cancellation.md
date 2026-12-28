@@ -2,7 +2,7 @@
 
 Require an explicit `CancellationToken` as the final parameter of asynchronous operations you control. Forward it through repositories, database commands, retries and delays. Keep framework-mandated signatures such as `DisposeAsync()`.
 
-Check for cancellation during a long synchronous loop such as replay. Avoid redundant checks immediately before a call that already honors the token. Cancellation after a successful commit may skip snapshot work without failing the save.
+Pass the token to snapshot and event reads. Once the events are buffered, replay the batch without checking cancellation between events. Avoid redundant checks immediately before a call that already honors the token. Cancellation after a successful commit may skip snapshot work without failing the save.
 
 ## ✅ Do
 

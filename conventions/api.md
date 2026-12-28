@@ -29,7 +29,7 @@ if (!validation.IsValid)
     return Results.BadRequest(validation.Errors);
 }
 
-var booking = await repository.GetAsync(request.RequestId, cancellationToken);
+var booking = await repository.GetAsync(new BookingId(request.RequestId), cancellationToken);
 return Results.Ok(booking);
 ```
 

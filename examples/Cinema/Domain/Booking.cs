@@ -1,23 +1,24 @@
 using Cinema.Domain.Common;
+using Cinema.Domain.ValueObjects;
 using Naive.EventStore;
 using static Cinema.Domain.Events.BookingEvents;
 
 namespace Cinema.Domain;
 
-public sealed class Booking : Aggregate<string>
+public sealed class Booking : Aggregate<BookingId>
 {
-    public string Movie { get; private set; } = string.Empty;
-    public string Seat { get; private set; } = string.Empty;
+    public Movie Movie { get; private set; }
+    public Seat Seat { get; private set; }
     public BookingStatus Status { get; private set; }
 
-    public Result<Booking> Book(string requestId, string movie, string seat)
+    public Result<Booking> Book(BookingId id, Movie movie, Seat seat)
     {
         if (Status != BookingStatus.Empty)
         {
             return Result<Booking>.Conflict("This booking already exists.");
         }
 
-        Apply(new SeatBooked(requestId, movie, seat));
+        Apply(new SeatBooked(id.Value, movie.Value, seat.Value));
         return Result<Booking>.Success(this);
     }
 
@@ -28,7 +29,7 @@ public sealed class Booking : Aggregate<string>
             return Result<Booking>.Conflict("Only an active booking can be cancelled.");
         }
 
-        Apply(new BookingCancelled());
+        Apply(new BookingCancelled(Id.Value));
         return Result<Booking>.Success(this);
     }
 
@@ -50,9 +51,9 @@ public sealed class Booking : Aggregate<string>
 
     private void On(SeatBooked booked)
     {
-        Id = booked.RequestId;
-        Movie = booked.Movie;
-        Seat = booked.Seat;
+        Id = new BookingId(booked.RequestId);
+        Movie = new Movie(booked.Movie);
+        Seat = new Seat(booked.Seat);
         Status = BookingStatus.Booked;
     }
 

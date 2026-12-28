@@ -40,3 +40,30 @@ public void TestVersion(long value)
 ```
 
 The second assertion reconstructs the implementation. A wrong assumption about what zero means can enter both production and test code.
+
+## Aggregate behavior
+
+Use Given–When–Then for aggregate unit tests. Replay committed events in `Given`, call one domain operation in `When`, and check state and pending events separately. Keep repository tests focused on persistence.
+
+### ✅ Do
+
+```csharp
+// Arrange
+var scenario = AggregateScenario<Cart, int>.Given(new CartCreated(42));
+
+// Act
+scenario.When(cart => cart.Delete());
+
+// Assert
+scenario.ThenAggregate(cart => cart.IsDeleted.ShouldBeTrue());
+scenario.ThenEvents(events => events.Single().ShouldBeOfType<CartDeleted>().CartId.ShouldBe(42));
+```
+
+### ❌ Avoid
+
+```csharp
+var cart = new Cart { Id = 42, IsDeleted = true };
+cart.Delete();
+```
+
+Setting fields directly bypasses replay and can create states that no event history could produce.

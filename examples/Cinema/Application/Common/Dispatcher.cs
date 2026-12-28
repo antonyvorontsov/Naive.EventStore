@@ -6,6 +6,8 @@ using Naive.EventStore;
 
 namespace Cinema.Application.Common;
 
+// We wrote this simple dispatcher to demonstrate request handling in the example
+// without adding a dependency on MediatR or Mediator.
 internal sealed class Dispatcher<TRequest, TResponse>(IHandler<TRequest, TResponse> handler)
     where TResponse : notnull
 {

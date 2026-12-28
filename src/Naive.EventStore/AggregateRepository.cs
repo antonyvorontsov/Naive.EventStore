@@ -32,18 +32,12 @@ internal sealed class AggregateRepository<TAggregate, TId>(
     private async Task<TAggregate?> LoadAsync(StreamId streamId, CancellationToken cancellationToken)
     {
         var aggregate = snapshots is null ? null : await snapshots.LoadAsync(streamId, cancellationToken);
-        var from = new StreamVersion(checked((aggregate?.Version.Value ?? 0) + 1));
+        var from = new StreamVersion((aggregate?.Version.Value ?? 0) + 1);
         var events = await store.ReadAsync(streamId, from, cancellationToken);
 
-        if (events.Count == 0)
-        {
-            return aggregate;
-        }
-
-        aggregate ??= new TAggregate();
         foreach (var stored in events)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            aggregate ??= new TAggregate();
             if (stored.Number.Value != aggregate.Version.Value + 1)
             {
                 throw new InvalidOperationException($"Unexpected event number {stored.Number} in stream '{streamId}'.");

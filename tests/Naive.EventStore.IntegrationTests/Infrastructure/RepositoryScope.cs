@@ -62,7 +62,7 @@ internal sealed class RepositoryScope : IAsyncDisposable
             .UsePostgreSql(database.ConnectionString)
             .AddAggregate<Cart, Guid>(cart => cart
                 .UseStreamId(id => id.ToString())
-                .AddEvent<Added>("added")
+                .AddEvent<ItemAddedToCart>("added")
                 .UseSnapshotting<BrokenSnapshotConverter>(
                     1,
                     configured.HasValue ? options => options.LogLevel = configured.Value : null)));

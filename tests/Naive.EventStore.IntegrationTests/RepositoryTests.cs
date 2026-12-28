@@ -16,7 +16,7 @@ namespace Naive.EventStore.IntegrationTests;
 [Collection<DatabaseCollection>]
 public sealed class RepositoryTests(Database database)
 {
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task GetAsync_Order_MinimalRegistration_ReplaysWithoutPendingEvents()
     {
         // Arrange
@@ -41,7 +41,7 @@ public sealed class RepositoryTests(Database database)
         (await repository.ExistsAsync(orderId, token)).ShouldBeTrue();
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task GetAsync_Cart_MissingAggregate_ThrowsWhileFindReturnsNull()
     {
         // Arrange
@@ -60,7 +60,7 @@ public sealed class RepositoryTests(Database database)
         error.ShouldBeOfType<AggregateNotFoundException>();
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task SaveAsync_Cart_UnchangedAfterBatch_EnrichesOnceInRegistrationOrder()
     {
         // Arrange
@@ -87,7 +87,7 @@ public sealed class RepositoryTests(Database database)
         events.ShouldAllBe(e => e.Metadata["actor"] == "first-second");
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task GetAsync_Cart_CurrentSnapshot_RestoresWithoutReplay()
     {
         // Arrange
@@ -113,7 +113,7 @@ public sealed class RepositoryTests(Database database)
         factory.Requests.ShouldAllBe(request => request == key);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task GetAsync_Cart_OlderSnapshot_ReplaysOnlySubsequentEvents()
     {
         // Arrange
@@ -141,7 +141,7 @@ public sealed class RepositoryTests(Database database)
         factory.Requests.ShouldAllBe(request => request == key);
     }
 
-    [Fact(Timeout = TestTimeout.Milliseconds)]
+    [Fact(Timeout = TestTimeout.Default)]
     public async Task SaveAsync_Cart_StaleAggregate_KeepsVersionAndPendingEvents()
     {
         // Arrange
@@ -168,7 +168,7 @@ public sealed class RepositoryTests(Database database)
         stale.Version.Value.ShouldBe(1);
     }
 
-    [Theory(Timeout = TestTimeout.Milliseconds)]
+    [Theory(Timeout = TestTimeout.Default)]
     [InlineData(null, LogLevel.Warning, LogLevel.Warning)]
     [InlineData(LogLevel.Error, LogLevel.Error, LogLevel.Error)]
     [InlineData(LogLevel.None)]

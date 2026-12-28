@@ -7,7 +7,7 @@ The one-second limit applies to each test case. Fixture startup happens separate
 ## ✅ Do
 
 ```csharp
-[Fact(Timeout = TestTimeout.Milliseconds)]
+[Fact(Timeout = TestTimeout.Default)]
 public async Task GetAsync_Cart_MissingAggregate_ThrowsNotFound()
 {
     // Arrange
