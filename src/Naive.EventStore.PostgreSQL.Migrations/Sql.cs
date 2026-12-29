@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 
 namespace Naive.EventStore.PostgreSQL.Migrations;
@@ -37,14 +36,15 @@ public static class Sql
 
     /// <summary>Builds the partition DDL for streams created in the given UTC month.</summary>
     public static string CreateMonthlyPartition(int year, int month)
-    {
-        var start = new DateOnly(year, month, 1);
-        var end = start.AddMonths(1);
-        return string.Create(
+        => CreateMonthlyPartition(new MonthlyPartition(year, month));
+
+    /// <summary>Builds the DDL for one monthly partition of the events table.</summary>
+    public static string CreateMonthlyPartition(MonthlyPartition partition)
+        => string.Create(
             CultureInfo.InvariantCulture,
             $"""
-            CREATE TABLE IF NOT EXISTS events_{start:yyyy_MM} PARTITION OF events
-            FOR VALUES FROM ('{start:yyyy-MM-dd} 00:00:00+00') TO ('{end:yyyy-MM-dd} 00:00:00+00');
+            CREATE TABLE IF NOT EXISTS events_{partition.Start:yyyy_MM} PARTITION OF events
+            FOR VALUES FROM ('{partition.Start:yyyy-MM-dd} 00:00:00+00')
+                       TO ('{partition.EndExclusive:yyyy-MM-dd} 00:00:00+00');
             """);
-    }
 }

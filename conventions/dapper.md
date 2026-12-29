@@ -2,6 +2,7 @@
 
 - Give each query its own `internal sealed` parameter class in `Parameters/`. Convert domain inputs to database values there.
 - Define each query result model as a top-level `internal sealed record` with the suffix `Row`. Give it a matching file in `Rows/` and use the provider's `Rows` namespace. Keep scalar results such as `bool` unwrapped.
+- Keep row records data-only. The store that reads the rows maps them to the return type and deserializes any JSON fields it needs.
 - Use `nameof` for placeholders and result aliases. Bind values with Dapper. Reserve interpolation for identifiers controlled by the code.
 - Put each column in long `SELECT`, `INSERT` and `VALUES` lists on a separate line. Keep the column order aligned between the insert and its source.
 - Pass the active transaction and cancellation token to each write. The caller controls commit and rollback.
@@ -38,7 +39,10 @@ var command = new CommandDefinition(
 ```csharp
 internal sealed class PostgresSnapshotStore
 {
-    private sealed record SnapshotRow(long Version, string Data);
+    private sealed record SnapshotRow(long Version, string Data)
+    {
+        public Snapshot ToSnapshot(StreamId id) => new(id, new StreamVersion(Version), Data);
+    }
 }
 ```
 

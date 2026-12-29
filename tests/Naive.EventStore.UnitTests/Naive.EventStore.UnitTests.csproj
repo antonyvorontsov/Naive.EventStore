@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/Naive.EventStore.PostgreSQL.Migrations/Naive.EventStore.PostgreSQL.Migrations.csproj" />
     <ProjectReference Include="../../src/Naive.EventStore/Naive.EventStore.csproj" />
   </ItemGroup>
 </Project>

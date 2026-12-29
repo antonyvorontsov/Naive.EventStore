@@ -15,14 +15,18 @@ public sealed class Database : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await _container.StartAsync(TestContext.Current.CancellationToken);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await _container.StartAsync(cancellationToken);
         await using var connection = new NpgsqlConnection(ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await connection.ExecuteAsync(Sql.PartitionedEventStore);
-        var now = DateTime.UtcNow;
+        await connection.OpenAsync(cancellationToken);
+        var schema = new CommandDefinition(Sql.PartitionedEventStore, cancellationToken: cancellationToken);
+        await connection.ExecuteAsync(schema);
+
+        var now = DateTimeOffset.UtcNow;
         foreach (var date in new[] { now.AddMonths(-1), now, now.AddMonths(1) })
         {
-            await connection.ExecuteAsync(Sql.CreateMonthlyPartition(date.Year, date.Month));
+            var sql = Sql.CreateMonthlyPartition(new MonthlyPartition(date));
+            await connection.ExecuteAsync(new CommandDefinition(sql, cancellationToken: cancellationToken));
         }
     }
 

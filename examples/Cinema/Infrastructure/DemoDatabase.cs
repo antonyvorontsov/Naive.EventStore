@@ -1,8 +1,10 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Dapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using Naive.EventStore.PostgreSQL.Migrations;
+using Npgsql;
 using Testcontainers.PostgreSql;
 
 namespace Cinema.Infrastructure;
@@ -17,17 +19,16 @@ internal static class DemoDatabase
         try
         {
             await database.StartAsync(cancellationToken);
-            var now = DateTime.UtcNow;
-            var next = now.AddMonths(1);
-            var sql = string.Join(
-                Environment.NewLine,
-                Sql.PartitionedEventStore,
-                Sql.CreateMonthlyPartition(now.Year, now.Month),
-                Sql.CreateMonthlyPartition(next.Year, next.Month));
-            var result = await database.ExecScriptAsync(sql, cancellationToken);
-            if (result.ExitCode != 0)
+            await using var connection = new NpgsqlConnection(database.GetConnectionString());
+            await connection.OpenAsync(cancellationToken);
+            var schema = new CommandDefinition(Sql.PartitionedEventStore, cancellationToken: cancellationToken);
+            await connection.ExecuteAsync(schema);
+
+            var now = DateTimeOffset.UtcNow;
+            foreach (var date in new[] { now, now.AddMonths(1) })
             {
-                throw new InvalidOperationException(result.Stderr);
+                var sql = Sql.CreateMonthlyPartition(new MonthlyPartition(date));
+                await connection.ExecuteAsync(new CommandDefinition(sql, cancellationToken: cancellationToken));
             }
 
             return database;

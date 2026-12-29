@@ -54,10 +54,10 @@ using Dapper;
 using Naive.EventStore.PostgreSQL.Migrations;
 
 await connection.ExecuteAsync(Sql.PartitionedEventStore);
-var now = DateTime.UtcNow;
+var now = DateTimeOffset.UtcNow;
 foreach (var month in new[] { now, now.AddMonths(1) })
 {
-    await connection.ExecuteAsync(Sql.CreateMonthlyPartition(month.Year, month.Month));
+    await connection.ExecuteAsync(Sql.CreateMonthlyPartition(new MonthlyPartition(month)));
 }
 ```
 

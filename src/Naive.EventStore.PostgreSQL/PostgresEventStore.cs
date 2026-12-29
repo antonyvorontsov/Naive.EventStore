@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
@@ -189,6 +190,15 @@ internal sealed class PostgresEventStore(IEventStoreConnectionFactory factory) :
             rows = await connection.QueryAsync<EventRow>(command);
         }
 
-        return rows.Select(row => row.ToStoredEvent(streamId)).ToArray();
+        return rows.Select(row => ToStoredEvent(streamId, row)).ToArray();
     }
+
+    private static StoredEvent ToStoredEvent(StreamId streamId, EventRow row) => new(
+        streamId,
+        new StreamVersion(row.Number),
+        row.EventType,
+        row.Data,
+        JsonSerializer.Deserialize<Dictionary<string, string>>(row.Metadata)
+            ?? throw new JsonException("Expected an object for event metadata."),
+        row.OccurredAt);
 }
