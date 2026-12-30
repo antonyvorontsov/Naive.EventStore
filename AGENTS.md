@@ -33,7 +33,7 @@ Preserve four invariants across layers. Replay creates no pending events. Enrich
 Run GNU Make from the repository root with the .NET 10 and 11 SDKs installed. Use `make help` to list targets.
 
 - Use `make format` to apply fixes. Run `make lint` for a strict local format check and Release build.
-- In [CI](.github/workflows/ci.yml), run `make format-check` before `make test`. Formatting, build and test failures must all fail CI. Treat build warnings as errors locally and in CI.
+- In [CI](.github/workflows/ci.yml), run `make format-check` in the `format` job and require it with `needs: format` in the `test` job. Formatting, build and test failures must all fail CI. Treat build warnings as errors locally and in CI.
 - Use `make build` for a Release build and `make test-unit` for a fast check without Docker.
 - For code changes, run `make test` on both target frameworks. Use `make test-integration` to run only the PostgreSQL tests.
 - Start a Docker-compatible runtime before running integration tests. Testcontainers provisions PostgreSQL 18 and applies the schema. The [Makefile](Makefile) detects the default Colima socket when `DOCKER_HOST` is unset.

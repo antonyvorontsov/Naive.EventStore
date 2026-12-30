@@ -13,22 +13,25 @@ Use the repository's [EditorConfig](../.editorconfig) for shared style and [buil
 
 Use `make format` to apply fixes and inspect the diff. `make format-check` checks without editing source files. `make lint` runs the format check and Release build locally. Treat build warnings as errors locally and in CI.
 
+Run [CI](../.github/workflows/ci.yml) on pull requests and pushes to `master`. A push to a feature branch with an open pull request should trigger only the pull request workflow.
+
 ## ✅ Do
 
-Run `make format-check` before the build and tests in [GitHub Actions](../.github/workflows/ci.yml). Let a failed check stop the job.
+Run `make format-check` in a separate `format` job. Require it to succeed before allocating a runner for the build and tests.
 
 ```yaml
-- name: Check formatting
-  run: make format-check
-- run: make test
+test:
+  needs: format
+  runs-on: ubuntu-latest
+  steps:
+    # Check out the repository and install both SDKs first.
+    - run: make test
 ```
 
 ## ❌ Avoid
 
 ```yaml
-- run: make format-check
-  continue-on-error: true
-- run: make test
+on: [push, pull_request]
 ```
 
-Ignoring the exit code can leave CI green when formatting fails.
+Unfiltered pushes can trigger a second run for the same pull request update. Keep the formatting check mandatory and avoid `continue-on-error`.
