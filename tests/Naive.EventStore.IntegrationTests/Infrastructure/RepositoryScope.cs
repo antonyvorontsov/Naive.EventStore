@@ -75,9 +75,9 @@ internal sealed class RepositoryScope : IAsyncDisposable
 
     public T Get<T>() where T : notnull => _scope.ServiceProvider.GetRequiredService<T>();
 
-    public T GetImplementationOfType<T>() where T : class, IMetadataEnricher
-        => _scope.ServiceProvider.GetServices<IMetadataEnricher>().OfType<T>().SingleOrDefault()
-            ?? throw new InvalidOperationException($"No metadata enricher of type '{typeof(T)}' is registered.");
+    public TEnricher GetEnricherOfType<TEnricher>() where TEnricher : class, IMetadataEnricher
+        => _scope.ServiceProvider.GetServices<IMetadataEnricher>().OfType<TEnricher>().SingleOrDefault()
+            ?? throw new InvalidOperationException($"No metadata enricher of type '{typeof(TEnricher)}' is registered.");
 
     public async ValueTask DisposeAsync()
     {

@@ -78,7 +78,7 @@ public sealed class RepositoryTests(Database database)
 
         // Assert
         cart.Version.Value.ShouldBe(2);
-        var enricher = scope.GetImplementationOfType<FirstEnricher>();
+        var enricher = scope.GetEnricherOfType<FirstEnricher>();
         enricher.Calls.ShouldBe(1);
         var key = new StreamId($"cart-{id}");
         var events = await scope.Get<IEventStore>().ReadAsync(key, token);
