@@ -2,7 +2,7 @@
 
 The [root README](../README.md) is a short introduction for library users. Show the purpose, minimum setup, a working usage example and links to examples. Keep local test, formatting, build and packaging commands in the [Makefile](../Makefile) and [agent guide](../AGENTS.md).
 
-Keep the registration snippet synchronized with [the tested setup](../tests/Naive.EventStore.IntegrationTests/Infrastructure/RepositoryScope.cs). In an example README, introduce the domain first, then show focused highlights, a source map and run instructions. Keep demonstrations small. Include an alternative implementation only when it teaches a useful choice.
+Omit `using` directives from README snippets. Keep the registration snippet synchronized with [the tested setup](../tests/Naive.EventStore.IntegrationTests/Infrastructure/RepositoryScope.cs). In an example README, introduce the domain first, then show focused highlights, a source map and run instructions. Keep demonstrations small. Include an alternative implementation only when it teaches a useful choice.
 
 ## ✅ Do
 

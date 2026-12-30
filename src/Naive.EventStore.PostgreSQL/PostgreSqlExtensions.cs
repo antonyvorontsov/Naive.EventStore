@@ -36,7 +36,7 @@ public static class PostgreSqlExtensions
         return builder;
     }
 
-    /// <summary>Uses a scoped connection factory that can route by stream ID.</summary>
+    /// <summary>Uses a scoped connection factory that can route by stream Id.</summary>
     public static EventStoreBuilder UsePostgreSql<TFactory>(this EventStoreBuilder builder)
         where TFactory : class, IEventStoreConnectionFactory
     {

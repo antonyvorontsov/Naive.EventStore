@@ -9,24 +9,28 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
     where TAggregate : Aggregate<TId>, new()
     where TId : notnull
 {
-    private Func<TId, string>? _streamId;
-    private IEventConverter<TAggregate>? _converter;
-    private JsonEventConverter<TAggregate>? _inline;
-    private JsonSerializerOptions? _json;
-    private Action<IServiceCollection>? _snapshots;
+    private const string EventConversionConflict =
+        "Each aggregate requires exactly one event conversion strategy. " +
+        "Register one converter with UseEventConverter or register all events inline with AddEvent.";
+
+    private Func<TId, string>? _mapStreamId;
+    private IEventConverter<TAggregate>? _dedicatedEventConverter;
+    private JsonEventConverter<TAggregate>? _inlineEventConverter;
+    private JsonSerializerOptions? _jsonSerializerOptions;
+    private Action<IServiceCollection>? _registerSnapshotServices;
 
     internal AggregateConfigurationBuilder() { }
 
-    /// <summary>Maps domain IDs to stable keys unique across all aggregate types.</summary>
+    /// <summary>Maps domain Ids to stable keys unique across all aggregate types.</summary>
     public AggregateConfigurationBuilder<TAggregate, TId> UseStreamId(Func<TId, string> map)
     {
         ArgumentNullException.ThrowIfNull(map);
-        if (_streamId is not null)
+        if (_mapStreamId is not null)
         {
-            throw new InvalidOperationException("Stream ID mapping is already configured.");
+            throw new InvalidOperationException("Stream Id mapping is already configured.");
         }
 
-        _streamId = map;
+        _mapStreamId = map;
         return this;
     }
 
@@ -34,13 +38,13 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
     public AggregateConfigurationBuilder<TAggregate, TId> AddEvent<TEvent>(string name, params string[] aliases)
         where TEvent : DomainEvent
     {
-        if (_converter is not null)
+        if (_dedicatedEventConverter is not null)
         {
-            throw new InvalidOperationException("Use either AddEvent or UseEventConverter.");
+            throw new InvalidOperationException(EventConversionConflict);
         }
 
-        _inline ??= new JsonEventConverter<TAggregate>();
-        _inline.Add<TEvent>(name, aliases);
+        _inlineEventConverter ??= new JsonEventConverter<TAggregate>();
+        _inlineEventConverter.Add<TEvent>(name, aliases);
         return this;
     }
 
@@ -48,12 +52,12 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
     public AggregateConfigurationBuilder<TAggregate, TId> UseEventConverter<TConverter>()
         where TConverter : class, IEventConverter<TAggregate>, new()
     {
-        if (_inline is not null || _converter is not null)
+        if (_inlineEventConverter is not null || _dedicatedEventConverter is not null)
         {
-            throw new InvalidOperationException("Event conversion is already configured.");
+            throw new InvalidOperationException(EventConversionConflict);
         }
 
-        _converter = new TConverter();
+        _dedicatedEventConverter = new TConverter();
         return this;
     }
 
@@ -61,7 +65,7 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
     public AggregateConfigurationBuilder<TAggregate, TId> ConfigureJson(Action<JsonSerializerOptions> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        configure(_json ??= new JsonSerializerOptions());
+        configure(_jsonSerializerOptions ??= new JsonSerializerOptions());
         return this;
     }
 
@@ -72,7 +76,7 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
         where TConverter : class, ISnapshotConverter<TAggregate>
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(every);
-        if (_snapshots is not null)
+        if (_registerSnapshotServices is not null)
         {
             throw new InvalidOperationException("Snapshotting is already configured.");
         }
@@ -81,7 +85,7 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
         options?.Invoke(settings);
         settings.LogLevel.ThrowIfUndefined(nameof(options));
 
-        _snapshots = services =>
+        _registerSnapshotServices = services =>
         {
             services.AddSingleton(new SnapshotPolicy<TAggregate>(every, settings.LogLevel));
             services.AddScoped<ISnapshotConverter<TAggregate>, TConverter>();
@@ -92,16 +96,16 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
 
     internal void Register(EventStoreBuilder builder)
     {
-        var map = _streamId
-            ?? throw new InvalidOperationException($"Missing stream ID mapping for {typeof(TAggregate)}.");
-        var converter = _converter ?? _inline
+        var map = _mapStreamId
+            ?? throw new InvalidOperationException($"Missing stream Id mapping for {typeof(TAggregate)}.");
+        var converter = _dedicatedEventConverter ?? _inlineEventConverter
             ?? throw new InvalidOperationException($"Missing event converter for {typeof(TAggregate)}.");
 
         if (converter is JsonEventConverter<TAggregate> json)
         {
-            json.Configure(_json ?? JsonSerializerOptions.Default);
+            json.Configure(_jsonSerializerOptions ?? JsonSerializerOptions.Default);
         }
-        else if (_json is not null)
+        else if (_jsonSerializerOptions is not null)
         {
             throw new InvalidOperationException("ConfigureJson requires a JsonEventConverter.");
         }
@@ -110,10 +114,10 @@ public sealed class AggregateConfigurationBuilder<TAggregate, TId>
         services.AddSingleton(new StreamMapping<TAggregate, TId>(id => new StreamId(map(id))));
         services.AddSingleton(converter);
         services.AddScoped<IAggregateRepository<TAggregate, TId>, AggregateRepository<TAggregate, TId>>();
-        if (_snapshots is not null)
+        if (_registerSnapshotServices is not null)
         {
             builder.RequiresSnapshots = true;
-            _snapshots(services);
+            _registerSnapshotServices(services);
         }
     }
 }

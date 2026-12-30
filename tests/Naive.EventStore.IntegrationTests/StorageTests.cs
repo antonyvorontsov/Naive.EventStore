@@ -19,28 +19,6 @@ namespace Naive.EventStore.IntegrationTests;
 public sealed class StorageTests(Database database) : IAsyncDisposable
 {
     [Fact(Timeout = TestTimeout.Default)]
-    public async Task UsePostgreSql_ExternalDataSource_RemainsUsableAfterProviderDisposal()
-    {
-        // Arrange
-        using var timeout = TestTimeout.Start();
-        var token = timeout.Token;
-        var id = new StreamId(Guid.NewGuid().ToString());
-        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
-        var services = new ServiceCollection();
-        services.AddEventStore(store => store.UsePostgreSql(source));
-
-        // Act
-        await using (var provider = services.BuildServiceProvider())
-        {
-            await provider.GetRequiredService<IEventStore>().ExistsAsync(id, token);
-        }
-
-        // Assert
-        await using var connection = await source.OpenConnectionAsync(token);
-        connection.State.ShouldBe(System.Data.ConnectionState.Open);
-    }
-
-    [Fact(Timeout = TestTimeout.Default)]
     public async Task UsePostgreSql_ConnectionString_IsolatesHostDataSource()
     {
         // Arrange

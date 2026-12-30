@@ -23,7 +23,7 @@ internal sealed record Deleted(int CartId) : DomainEvent;
 
 ## Keep event payloads flat
 
-Use value objects in aggregate state and domain methods. Persist their primitive values in domain events, including the aggregate ID. Use stable scalar fields such as strings, numbers, booleans and GUIDs. Flatten a composite value into named fields with explicit units where relevant.
+Use value objects in aggregate state and domain methods. Persist their primitive values in domain events, including the aggregate Id. Use stable scalar fields such as strings, numbers, booleans and GUIDs. Flatten a composite value into named fields with explicit units where relevant.
 
 Unwrap the values when raising an event and reconstruct them in the event handler during both application and replay. Changing a value object's properties, constructors or serialization settings must not change the stored JSON shape. When tightening domain validation, check that historical values can still be replayed.
 

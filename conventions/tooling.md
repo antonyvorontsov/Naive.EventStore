@@ -11,27 +11,24 @@ Use the repository's [EditorConfig](../.editorconfig) for shared style and [buil
 | 120-column wrapping | ReSharper settings and review. `dotnet format` does not apply ReSharper wrapping settings. |
 | File boundaries, test scenarios, layer ownership, transaction semantics | Review and behavior tests |
 
-Use `make format` to apply fixes and inspect the diff. `make format-check` checks without editing source files. `make lint` runs the format check and Release build locally. Build warnings are errors locally.
+Use `make format` to apply fixes and inspect the diff. `make format-check` checks without editing source files. `make lint` runs the format check and Release build locally. Treat build warnings as errors locally and in CI.
 
 ## ✅ Do
 
-In [GitHub Actions](../.github/workflows/ci.yml), a failed formatting check emits a warning recommending `make format`. Keep the build and tests mandatory. When adding a style diagnostic, include its ID in the CI `WarningsNotAsErrors` list so the build does not turn the same warning into a failure.
+Run `make format-check` before the build and tests in [GitHub Actions](../.github/workflows/ci.yml). Let a failed check stop the job.
 
 ```yaml
 - name: Check formatting
-  run: |
-    if ! make format-check > "$RUNNER_TEMP/format.log" 2>&1; then
-      echo "::warning::Formatting check failed. Run make format locally and review the changes."
-      cat "$RUNNER_TEMP/format.log" >> "$GITHUB_STEP_SUMMARY"
-    fi
+  run: make format-check
 - run: make test
 ```
 
 ## ❌ Avoid
 
 ```yaml
-- run: make lint test
+- run: make format-check
   continue-on-error: true
+- run: make test
 ```
 
-This can skip tests when formatting fails and hide a real build or test failure. Compiler errors, cancellation diagnostics and failing tests must still fail CI.
+Ignoring the exit code can leave CI green when formatting fails.

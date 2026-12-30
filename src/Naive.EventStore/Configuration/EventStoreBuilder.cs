@@ -22,7 +22,7 @@ public sealed class EventStoreBuilder
         return this;
     }
 
-    /// <summary>Registers a scoped repository, a stream ID mapping and event conversion for this aggregate.</summary>
+    /// <summary>Registers a scoped repository, a stream Id mapping and event conversion for this aggregate.</summary>
     public EventStoreBuilder AddAggregate<TAggregate, TId>(
         Action<AggregateConfigurationBuilder<TAggregate, TId>> configure)
         where TAggregate : Aggregate<TId>, new()

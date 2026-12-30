@@ -6,7 +6,7 @@ public readonly record struct StreamId
 {
     private readonly string? _value;
 
-    public string Value => _value ?? throw new InvalidOperationException("The stream ID is uninitialized.");
+    public string Value => _value ?? throw new InvalidOperationException("The stream Id is uninitialized.");
 
     public StreamId(string value)
     {

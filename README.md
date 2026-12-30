@@ -8,11 +8,6 @@ Reference `Naive.EventStore.PostgreSQL` and supply your application's connection
 Given an `Order : Aggregate<Guid>` and an `OrderCreated : DomainEvent`, register the repository in Microsoft DI.
 
 ```csharp
-using Microsoft.Extensions.DependencyInjection;
-using Naive.EventStore;
-using Naive.EventStore.Configuration;
-using Naive.EventStore.PostgreSQL;
-
 services.AddEventStore(store => store
     .UsePostgreSql(connectionString)
     .AddAggregate<Order, Guid>(order => order
@@ -30,16 +25,16 @@ var restored = await repository.GetAsync(orderId, cancellationToken);
 ```
 
 For larger catalogs, define a `JsonEventConverter<Order>` subclass, call `Register<TEvent>` in its constructor and replace the inline event registrations with `.UseEventConverter<OrderEventConverter>()`.
-Keep stream IDs and persisted event names stable across releases.
+Keep stream Ids and persisted event names stable across releases.
 
 An aggregate can dispatch events in `When` with a pattern switch or with overloaded handlers.
-With dynamic dispatch, use a separate handler name and a fallback for unknown events.
+With dynamic dispatch, use overloaded `On` methods and a fallback for unknown events.
 
 ```csharp
-protected override void When(DomainEvent @event) => Handle((dynamic)@event);
+protected override void When(DomainEvent @event) => On((dynamic)@event);
 
-private void Handle(OrderCreated created) => Id = created.Id;
-private void Handle(DomainEvent unknown) => throw new InvalidOperationException(unknown.GetType().Name);
+private void On(OrderCreated created) => Id = created.Id;
+private void On(DomainEvent unknown) => throw new InvalidOperationException(unknown.GetType().Name);
 ```
 
 ## Prepare PostgreSQL
@@ -49,10 +44,6 @@ Execute `Sql.PartitionedEventStore` once, then provision the current and upcomin
 For example, with an open Npgsql connection and Dapper:
 
 ```csharp
-using System;
-using Dapper;
-using Naive.EventStore.PostgreSQL.Migrations;
-
 await connection.ExecuteAsync(Sql.PartitionedEventStore);
 var now = DateTimeOffset.UtcNow;
 foreach (var month in new[] { now, now.AddMonths(1) })

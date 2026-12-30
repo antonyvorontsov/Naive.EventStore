@@ -1,6 +1,6 @@
 # Integration test isolation
 
-Share the PostgreSQL 18 Testcontainers fixture through the xUnit collection. Create a fresh stream ID and service scope for each case. Each test owns and disposes its resources. Keep SQL in private helpers or a fixture and pass cancellation through Dapper commands.
+Share the PostgreSQL 18 Testcontainers fixture through the xUnit collection. Create a fresh stream Id and service scope for each case. Each test owns and disposes its resources. Keep SQL in private helpers or a fixture and pass cancellation through Dapper commands.
 
 The one-second limit applies to each test case. Fixture startup happens separately. `TestTimeout.Start()` creates a fresh source linked to xUnit cancellation. Use the same limit on the xUnit attribute to cover code that ignores the token.
 

@@ -29,8 +29,8 @@ The state of an aggregate after replay through a specified event number, inclusi
 An ordered history of events for a single aggregate.
 _Avoid_: Topic, subscription
 
-**Stream ID**:
-The stable identifier of a stream within an event store. Different aggregates must have distinct stream IDs even when their local identifiers coincide.
+**Stream Id**:
+The stable identifier of a stream within an event store. Different aggregates must have distinct stream Ids even when their local identifiers coincide.
 
 **Event number**:
 The position of an event within its stream. Numbers start at one and increase by one with each event.

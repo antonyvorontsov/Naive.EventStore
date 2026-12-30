@@ -21,7 +21,7 @@ build: restore
 test-unit:
 	dotnet test tests/Naive.EventStore.UnitTests -c Release
 
-# Testcontainers needs the host socket and its path inside the Colima VM.
+# Local development used Colima for Docker. Testcontainers needs both the host and VM socket paths.
 COLIMA_SOCKET := $(HOME)/.colima/default/docker.sock
 ifeq ($(DOCKER_HOST),)
 ifneq ($(wildcard $(COLIMA_SOCKET)),)

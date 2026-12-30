@@ -107,15 +107,18 @@ public sealed class ConfigurationTests
     public void AddAggregate_InvalidConfiguration_ReportsRegistrationError()
     {
         // Arrange
+        const string conversionConflict =
+            "Register one converter with UseEventConverter or register all events inline with AddEvent.";
         (Action<AggregateConfigurationBuilder<Cart, int>> Configure, string Message)[] cases =
         [
-            (a => a.AddEvent<CartCreated>("created"), "stream ID"),
+            (a => a.AddEvent<CartCreated>("created"), "stream Id"),
             (a => a.UseStreamId(id => id.ToString()), "converter"),
             (a => a.AddEvent<CartCreated>("created").AddEvent<CartDeleted>("created"), "already registered"),
             (a => a.AddEvent<CartCreated>("created", "alias", "alias"), "already registered"),
             (a => a.AddEvent<CartCreated>("created").AddEvent<CartCreated>("other"), "already registered"),
-            (a => a.UseEventConverter<CartConverter>().AddEvent<CartCreated>("x"), "AddEvent"),
-            (a => a.AddEvent<CartCreated>("x").UseEventConverter<CartConverter>(), "already configured"),
+            (a => a.UseEventConverter<CartConverter>().AddEvent<CartCreated>("x"), conversionConflict),
+            (a => a.AddEvent<CartCreated>("x").UseEventConverter<CartConverter>(), conversionConflict),
+            (a => a.UseEventConverter<CartConverter>().UseEventConverter<CartConverter>(), conversionConflict),
         ];
 
         foreach (var (configure, message) in cases)

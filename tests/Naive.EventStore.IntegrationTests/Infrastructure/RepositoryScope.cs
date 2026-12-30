@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -73,6 +74,10 @@ internal sealed class RepositoryScope : IAsyncDisposable
         => Get<IAggregateRepository<T, Guid>>();
 
     public T Get<T>() where T : notnull => _scope.ServiceProvider.GetRequiredService<T>();
+
+    public T GetImplementationOfType<T>() where T : class, IMetadataEnricher
+        => _scope.ServiceProvider.GetServices<IMetadataEnricher>().OfType<T>().SingleOrDefault()
+            ?? throw new InvalidOperationException($"No metadata enricher of type '{typeof(T)}' is registered.");
 
     public async ValueTask DisposeAsync()
     {

@@ -1,6 +1,7 @@
 # Validation and guard clauses
 
 - Validate wire formats at the API boundary, business rules in the aggregate and configuration during registration. Keep storage constraints in storage.
+- For conflicting configuration options, explain the constraint and how to fix it regardless of registration order.
 - Use standard .NET guards for nulls, blank strings and numeric bounds. Avoid repeating a check already guaranteed by a typed input.
 - An enum can hold an undefined numeric value. Use the internal `ThrowIfUndefined` extension in configuration code. Preserve the public parameter name when checking a nested setting.
 - Use named checks such as `EnsureSnapshotStoreIsRegistered` when registration depends on another service.

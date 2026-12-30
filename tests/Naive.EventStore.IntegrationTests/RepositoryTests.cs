@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Naive.EventStore.IntegrationTests.Domains.Carts.Aggregates;
@@ -79,12 +78,13 @@ public sealed class RepositoryTests(Database database)
 
         // Assert
         cart.Version.Value.ShouldBe(2);
-        var enricher = scope.Get<IEnumerable<IMetadataEnricher>>().OfType<FirstEnricher>().Single();
+        var enricher = scope.GetImplementationOfType<FirstEnricher>();
         enricher.Calls.ShouldBe(1);
         var key = new StreamId($"cart-{id}");
         var events = await scope.Get<IEventStore>().ReadAsync(key, token);
         events.Count.ShouldBe(2);
-        events.ShouldAllBe(e => e.Metadata["actor"] == "first-second");
+        const string expectedActor = FirstEnricher.ActorName + SecondEnricher.ActorSuffix;
+        events.ShouldAllBe(e => e.Metadata[FirstEnricher.ActorKey] == expectedActor);
     }
 
     [Fact(Timeout = TestTimeout.Default)]

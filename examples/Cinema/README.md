@@ -2,7 +2,7 @@
 
 This Minimal API follows one cinema booking from reservation to cancellation. The caller supplies a `request_id` such as `cinema-123`. Both changes go into the stream `booking-cinema-123`. Replaying that stream restores the movie, seat and current booking status.
 
-Each stream tracks one booking. The example has no screening-wide seat inventory, so two different IDs can reserve the same seat.
+Each stream tracks one booking. The example has no screening-wide seat inventory, so two different Ids can reserve the same seat.
 
 ## Highlights
 
@@ -10,7 +10,7 @@ Each stream tracks one booking. The example has no screening-wide seat inventory
 
 The aggregate uses [BookingId, Movie and Seat](Domain/ValueObjects/) so the compiler catches swapped arguments. When raising an event, it unwraps each value into a string. Replay rebuilds the value objects from those strings.
 
-Both events carry the booking ID in `RequestId`. The first event establishes `Booking.Id`, and cancellation uses that same ID.
+Both events carry the booking Id in `RequestId`. The first event establishes `Booking.Id`, and cancellation uses that same Id.
 
 ```csharp
 public static class BookingEvents
@@ -116,13 +116,13 @@ After both writes in [Cinema.http](Cinema.http), the stream `booking-cinema-123`
 
 ## Where to look
 
-- [Event store registration](Infrastructure/EventStoreExtensions.cs) configures PostgreSQL, the metadata enricher, stream IDs and stable event names.
+- [Event store registration](Infrastructure/EventStoreExtensions.cs) configures PostgreSQL, the metadata enricher, stream Ids and stable event names.
 - [Booking](Domain/Booking.cs) enforces the cancellation rule and applies [booking events](Domain/Events/BookingEvents.cs). Its `When` method uses dynamic dispatch and shows the equivalent switch in a comment.
 - [RequestValidationFilter](Api/RequestValidationFilter.cs) runs the registered [validator](Api/Models/Requests/Validators/BookSeatRequestValidator.cs) for a [booking request](Api/Models/Requests/BookSeatRequest.cs). Requests without a validator pass through.
 - [BookingApi](Api/BookingApi.cs) creates commands and maps DTOs to [HTTP responses](Api/Models/Responses/BookingResponse.cs). [BookSeatHandler](Application/Bookings/Commands/Book/BookSeatHandler.cs) creates the aggregate. [CancelBookingHandler](Application/Bookings/Commands/Cancel/CancelBookingHandler.cs) loads it before applying a change.
-- [Dispatcher](Application/Common/Dispatcher.cs) retries an optimistic concurrency conflict twice, waiting a random 50–200 ms before each retry. A duplicate booking ID still conflicts after three attempts and returns HTTP 409.
+- [Dispatcher](Application/Common/Dispatcher.cs) retries an optimistic concurrency conflict twice, waiting a random 50–200 ms before each retry. A duplicate booking Id still conflicts after three attempts and returns HTTP 409.
 - [GetBookingHandler](Application/Bookings/Queries/Get/GetBookingHandler.cs) loads the aggregate through the repository and returns a [DTO](Application/Bookings/BookingDto.cs).
-- [RequestMetadataEnricher](Api/RequestMetadataEnricher.cs) records a correlation ID and copies the optional `X-User-Country` header unchanged. [GetEventsHandler](Application/Bookings/Queries/GetEvents/GetEventsHandler.cs) reads one stream directly for diagnostics. Use the aggregate for business decisions.
+- [RequestMetadataEnricher](Api/RequestMetadataEnricher.cs) records a correlation Id and copies the optional `X-User-Country` header unchanged. [GetEventsHandler](Application/Bookings/Queries/GetEvents/GetEventsHandler.cs) reads one stream directly for diagnostics. Use the aggregate for business decisions.
 - [DemoDatabase](Infrastructure/DemoDatabase.cs) starts a temporary PostgreSQL 18 container and creates partitions for the current and next UTC months.
 
 ## Run the example
@@ -140,6 +140,6 @@ Send the requests in [Cinema.http](Cinema.http) in order.
 | `POST /bookings` | HTTP 201. Seat B7 is booked for *The Silent Planet* at version 1. |
 | `GET /bookings/cinema-123` | The booking reconstructed from its stream. |
 | `POST /bookings/cinema-123/cancel` | HTTP 200. The booking is cancelled at version 2. |
-| `GET /bookings/cinema-123/events` | Two events with different correlation IDs and countries (`ES` and `RU`). |
+| `GET /bookings/cinema-123/events` | Two events with different correlation Ids and countries (`ES` and `RU`). |
 
 Try cancelling twice. The second cancellation returns HTTP 409 and the stream stays at version 2. Change `@requestId` to try another booking. Stop the app to remove the database.

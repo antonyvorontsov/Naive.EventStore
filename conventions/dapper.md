@@ -50,4 +50,4 @@ internal sealed class PostgresSnapshotStore
 var sql = $"SELECT number, event_type, event_data FROM events WHERE stream_id = '{streamId.Value}'";
 ```
 
-Interpolating a stream ID makes the SQL depend on its contents. Parameter binding keeps the query text stable. See [PostgresEventStore](../src/Naive.EventStore.PostgreSQL/PostgresEventStore.cs) for the complete partition-aware query.
+Interpolating a stream Id makes the SQL depend on its contents. Parameter binding keeps the query text stable. See [PostgresEventStore](../src/Naive.EventStore.PostgreSQL/PostgresEventStore.cs) for the complete partition-aware query.
