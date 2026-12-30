@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="examples/Cinema/Cinema.csproj" />
+  <Project Path="src/Naive.EventStore.PostgreSQL.Migrations/Naive.EventStore.PostgreSQL.Migrations.csproj" />
+  <Project Path="src/Naive.EventStore.PostgreSQL/Naive.EventStore.PostgreSQL.csproj" />
+  <Project Path="src/Naive.EventStore/Naive.EventStore.csproj" />
+  <Project Path="tests/Naive.EventStore.IntegrationTests/Naive.EventStore.IntegrationTests.csproj" />
+  <Project Path="tests/Naive.EventStore.UnitTests/Naive.EventStore.UnitTests.csproj" />
+</Solution>

@@ -1,0 +1,12 @@
+bin/
+obj/
+TestResults/
+*.user
+*.suo
+.idea/
+.vs/
+/.vscode/settings.json
+.DS_Store
+*.nupkg
+/.codegraph/
+/artefacts/

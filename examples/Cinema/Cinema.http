@@ -1,0 +1,25 @@
+@baseUrl = http://localhost:5050
+@requestId = cinema-123
+
+### Book a seat. The request ID becomes the booking key.
+POST {{baseUrl}}/bookings
+Content-Type: application/json
+X-User-Country: ES
+traceparent: 00-11111111111111111111111111111111-1234567890abcdef-01
+
+{
+  "request_id": "{{requestId}}",
+  "movie": "The Silent Planet",
+  "seat": "B7"
+}
+
+### Read the booking reconstructed from its events.
+GET {{baseUrl}}/bookings/{{requestId}}
+
+### Cancel the same booking from a different request context.
+POST {{baseUrl}}/bookings/{{requestId}}/cancel
+X-User-Country: RU
+traceparent: 00-22222222222222222222222222222222-1234567890abcdef-01
+
+### Compare the country and correlation_id on each stored event.
+GET {{baseUrl}}/bookings/{{requestId}}/events
